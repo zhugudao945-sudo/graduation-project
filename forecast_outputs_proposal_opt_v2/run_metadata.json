@@ -1,0 +1,81 @@
+{
+  "data_file": "D:\\毕设\\数据.csv",
+  "time_col": "时间",
+  "feature_cols": [
+    "温度测点1",
+    "温度测点2",
+    "温度测点3",
+    "温度测点4",
+    "温度测点5",
+    "温度测点6",
+    "温度测点7",
+    "温度测点8",
+    "温度测点9",
+    "1-CO",
+    "2-CO",
+    "3-CO",
+    "4-CO",
+    "1-C2H4",
+    "2-C2H4"
+  ],
+  "target_cols": [
+    "温度测点1",
+    "温度测点2",
+    "温度测点3",
+    "温度测点4",
+    "温度测点5",
+    "温度测点6",
+    "温度测点7",
+    "温度测点8",
+    "温度测点9",
+    "1-CO",
+    "2-CO",
+    "3-CO",
+    "4-CO",
+    "1-C2H4",
+    "2-C2H4"
+  ],
+  "engineered_feature_count": 90,
+  "history_steps_before_t": 10,
+  "input_steps_total": 11,
+  "forecast_horizon": 1,
+  "train_ratio": 0.8,
+  "val_ratio_within_train": 0.1,
+  "best_configs": {
+    "cnn": {
+      "config": {
+        "conv_channels": 64,
+        "hidden_size": 64,
+        "dropout": 0.15,
+        "lr": 0.001,
+        "weight_decay": 0.0001
+      },
+      "val_loss_scaled": 0.0020953191560693085
+    },
+    "cnn_lstm_attention": {
+      "config": {
+        "conv_channels": 64,
+        "hidden_size": 128,
+        "dropout": 0.2,
+        "lr": 0.001,
+        "weight_decay": 0.0001
+      },
+      "val_loss_scaled": 0.0025950130075216293
+    },
+    "cnn_bigru_attention": {
+      "config": {
+        "conv_channels": 64,
+        "hidden_size": 128,
+        "dropout": 0.2,
+        "lr": 0.001,
+        "weight_decay": 0.0001
+      },
+      "val_loss_scaled": 0.0025961826128574708
+    }
+  },
+  "n_rows_after_clean": 4320,
+  "n_windows": 4309,
+  "n_fit": 3103,
+  "n_val": 344,
+  "n_test": 862
+}

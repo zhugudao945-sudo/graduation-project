@@ -1,0 +1,1054 @@
+Contents lists available at ScienceDirect
+Fuel
+journal homepage: www.elsevier.com/locate/fuel
+Full Length Article
+A random forest approach for predicting coal spontaneous combustion
+Changkui Leia,b,⁎, Jun Denga,b,⁎, Kai Caoc,d, Li Maa,b, Yang Xiaoa,b, Lifeng Rena,b
+a School of Safety Science and Engineering, Xi’an University of Science and Technology, Xi’an 710054, PR China
+b Shaanxi Key Laboratory of Prevention and Control of Coal Fire, Xi’an 710054, PR China
+c Ventilation and Fire Prevention Institute, China University of Mining and Technology, Xuzhou 221008, PR China
+d Xuzhou Anyun Mining Technology Co., Ltd., Xuzhou 221008, PR China
+G R A P H I C A L A B S T R A C T
+A R T I C L E I N F O
+Keywords:
+Coal spontaneous combustion
+Gas concentration
+Random forest
+Coal temperature
+Modeling
+A B S T R A C T
+The accurate prediction of coal temperature plays a vital role in preventing and controlling the spontaneous
+combustion of coal in coal mines. In this study, a large-scale 2-ton experimental furnace was constructed to
+implement an oxidation experiment by using a Dafosi coal sample. The aim was to simulate the spontaneous
+combustion of coal at low temperatures (< 100 °C). A random forest (RF) approach based on the oxidation
+experiment was proposed to predict coal spontaneous combustion, which exhibited satisfactory results.
+Moreover, to verify the performance and eﬀectiveness of the RF approach in a practical application, a long-term
+in-situ observation test was conducted in a fully mechanized caving mining face (the Dafosi Coal Mine), where
+the in-situ data were employed to establish the RF model. Methods such as back-propagation neural network
+(BPNN) and multiple linear regression (MLR) were also adopted and compared with the RF model. The results
+indicated that the MLR model had the least reliable predicted results, regardless of whether the model was based
+on the oxidation experiment data or the in-situ data. This demonstrated that linear regression methods are not
+ideal for determining the complicated relationship between the temperature and gaseous products of coal
+spontaneous combustion. The BPNN model exhibited the most reliable prediction results during the training
+stage; however, overﬁtting occurred in the training stage, and the predictive performance at the testing
+stage was poorer than that of the RF model. The RF model accurately predicted the temperature of coal
+spontaneous combustion when it was applied to the in-situ data, and almost no deviation existed in the
+predictive performance indicators between the training and testing stages. The modeling and application
+results suggested that the RF model, which possesses high precision, strong generalization ability, and sound
+https://doi.org/10.1016/j.fuel.2018.03.005
+Received 12 November 2017; Received in revised form 9 February 2018; Accepted 2 March 2018
+⁎ Corresponding authors at: School of Safety Science and Engineering, Xi’an University of Science and Technology, Xi’an, Shaanxi 710054, PR China.
+E-mail addresses: lchangkui@126.com (C. Lei), dengj518@xust.edu.cn (J. Deng).
+Fuel 223 (2018) 63–73
+Available online 10 March 2018
+0016-2361/ © 2018 Elsevier Ltd. All rights reserved.
+T
+
+
+practical performance is more suitable for the prediction of coal spontaneous combustion. This method can
+potentially be further applied as reliable approach for the assessment of intricate relationships through fuel and
+energy investigations.
+1. Introduction
+Coal spontaneous combustion is a major disaster in underground
+coal exploitation, and seriously threatens the safety production of coal
+mines [1]. The resulting ﬁre wastes valuable resources, damages
+equipment, destroys the ecological environment, threatens human
+health, and leads to gas and coal dust explosions, resulting in casualties
+and considerable economic loss [2–5]. Gobs are particularly prone to
+coal spontaneous combustion, especially following the application and
+popularization of fully mechanized top-coal caving mining technology;
+as the output and beneﬁt of the coal mining face greatly improves, its
+high-yield and high-eﬃciency characteristics increase the gob area,
+resulting in more residual coals left in the gob [6]. Furthermore, gas
+emissions, air pressure, and the unavoidable ventilation intensity in the
+working face increase signiﬁcantly with increased mining intensity,
+which increases the risk of coal spontaneous combustion in the gob. The
+inherent traits of the gob determine the concealment and inaccessibility
+of coal spontaneous combustion, which presents enormous challenges
+in preventing and controlling it.
+In terms of mine safety, timely and accurate prediction is a pre-
+requisite for the prevention and control of coal spontaneous combus-
+tion. Numerous methods have been developed to predict and determine
+the state of coal spontaneous combustion, which include the coal
+spontaneous combustion tendency method, the experiential statistics
+analogy, the comprehensive assessment method, the spontaneous
+combustion
+experiment
+method,
+the
+temperature
+measurement
+method, and the gas analysis method [7–11]. The coal spontaneous
+combustion tendency method is mainly based on the diﬀerences of coal
+spontaneous
+combustion
+tendency
+to
+divide
+the
+level
+of
+coal
+spontaneous combustion, which then distinguish the risks of coal
+spontaneous combustion in diﬀerent coal seams. The experiential sta-
+tistics analogy, which analyzes and predicts the risk of spontaneous
+combustion in real mining conditions, is based on statistical data of
+accidents relating to coal spontaneous combustion. The comprehensive
+assessment method uses statistics such as geological conditions, the
+technical factors of mining, ventilation conditions, and preventive
+measures to make subjective judgments of the main factors that con-
+tribute to spontaneous combustion and thus establish approximate
+predictions for the likelihood of coal spontaneous combustion in coal
+seams. In the spontaneous combustion experiment method, an experi-
+mental system is used to determine the characteristic temperatures,
+spontaneous combustion period, heat release, gaseous products, and
+other parameters of coal spontaneous combustion and thus predict the
+risk factors for in-situ mining conditions. The temperature measure-
+ment method determines and predicts the spontaneous combustion
+state of coal by directly monitoring the temperature of a gob. In the gas
+analysis method, which is one of the most frequently used approaches
+in underground coal mines, the state and development of coal sponta-
+neous combustion are indentiﬁed according to the appearance or con-
+centrations change of some gaseous products in coal oxidation [12].
+Coal spontaneous combustion is a complex physicochemical process
+resulting from a coal-oxygen compounding reaction [13]. Corre-
+sponding gaseous products, such as O2, CO, CO2, CH4, C2H6, and C2H4,
+are released during coal oxidation and self-heating, and their con-
+centrations change regularly as the coal temperature increases. Thus,
+the state and trend of coal spontaneous combustion can be determined
+and predicted by monitoring the gas indexes [14]. However, the re-
+lationship between coal temperature and gas indexes is extremely
+Fig. 1. Schematic of oxidation experimental system.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+64
+
+
+complicated, and it can be embodied as the complex nonlinearities in
+mathematics. Finding a suitable algorithm to deal with the nonlinear
+relationship between coal temperature and gases products is challen-
+ging. Considerable eﬀort has been devoted to predicting coal sponta-
+neous combustion by using methods such as artiﬁcial neural networks
+(ANNs), support vector machines (SVMs) [15–17]. Numerous studies
+have shown that ANNs and SVMs possess powerful nonlinear inter-
+pretation capabilities. However, some problems exist in the prediction
+with these methods. For example, ANNs are prone to overﬁtting in the
+course of training [18,19], and the parameters of SVM models have a
+considerable inﬂuence on the predictive performance [20–22].
+To resolve the aforementioned issues, there is an urgent need for
+prediction of coal spontaneous combustion to introduce novel and more
+eﬀective methods. In particular, methods that possess equal or superior
+performance to existing methods without the need for complex data
+preprocessing and parameter settings are required. Random forest (RF)
+is an eﬀective prediction tool proposed by Breiman in 2001 [23]. A RF
+is a model ensemble method that combines several decision trees; this is
+equivalent to combining numerous nonlinear relationships to form
+more complex nonlinear relationships. Breiman proved that RFs have
+high prediction accuracy, feature a high tolerance for outliers and noise
+data, and are not prone to overﬁtting [23]. The RF approach has been
+widely used in scientiﬁc realms such as medicine [24,25], environ-
+mental science [26,27], and engineering [28,29]. However, to the best
+of our knowledge, predicting coal spontaneous combustion using the RF
+method has rarely been investigated. Studies using the RF method in
+the ﬁeld of coal have mostly focused on predicting coal properties, such
+as caloriﬁc value [30], free swelling index [31,32], coal grindability
+index [33]. Although some studies have examined methods for pre-
+dicting coal spontaneous combustion, the proposed models and
+methods were mainly based on experimental data, which have not been
+validated with in-situ data and lack practical applications.
+In this study, we constructed a large-scale 2-ton experimental fur-
+nace to implement an oxidation experiment at low temperatures
+(< 100 °C). The RF model was established based on the data of the
+gases acquired from the oxidation experiment (using a Dafosi coal
+sample) to predict coal temperature. Furthermore, to verify the eﬀec-
+tiveness and practicality of the RF approach in situ, a gob of fully
+mechanized caving face (Dafosi Coal Mine) was taken as an example to
+conduct an experiment in which gases and temperature were obtained.
+Therefore, the RF model for predicting coal temperature was derived
+based on the monitoring data obtained from the gob. Moreover, the
+proposed RF model was compared with other methods, namely the
+back-propagation neural network (BPNN) and multiple linear regres-
+sion (MLR), to investigate the predictive performance of the RF ap-
+proach for predicting coal spontaneous combustion.
+2. Experiments and methods
+2.1. Oxidation experiment
+2.1.1. Experimental devices
+To simulate the process of coal spontaneous combustion in a rea-
+listic setting, combined with the practical situation in situ, a large-scale
+experimental system of coal spontaneous combustion was constructed.
+The experimental system mainly comprised an experimental furnace, an
+air supply system, an automatic temperature monitoring and control
+system, and a gas collection and analysis system, as shown in Fig. 1.
+The experimental furnace was cylindrical. The outer diameter was
+1.8 m, the inner diameter was 1.2 m, the maximum coal loading height
+was 2 m, and the maximum coal loading capacity was 2 tons. The inner
+layer of the furnace was a 50-mm-thick glass ﬁber reinforced plastic,
+the middle layer was a 100-mm-thick water layer with a 3-mm-thick
+steel plate as a mat, and the outer layer was a 100-mm-thick insulation
+layer with polyurethane foam. The bottom of the furnace also had a
+100-mm-thick
+insulation
+layer
+with
+polyurethane
+foam,
+and
+a
+removable cover with a 300-mm diameter was placed at the bottom
+center of the furnace to facilitate coal unloading. The top of the furnace
+had a 100-mm-thick polyurethane foam cover, and an exhaust vent
+with a 50-mm diameter at the center was added. Approximately
+100 mm of free space was left at the top and bottom of the furnace as
+buﬀer layer to create a uniform air ﬂow over the coal body. The free
+space at the bottom was provided by introducing copper wire mesh to
+hold the coal and facilitate uniform ventilation. The air, which entered
+from the bottom of the furnace, was preheated by the water layer to the
+ambient temperature of coal spontaneous combustion.
+The temperature monitoring points were distributed across 10
+layers, which were arranged in the furnace with a spacing of 200 mm
+between each layer. Each layer contained 13 monitoring points, with
+three in the east, south, west, and north, respectively, and one in the
+center. The radial spacings were 200, 400, and 600 mm. Each layer of
+the furnace was equipped with gas pipes to collect gas samples. The
+composition of gases was analyzed using a gas chromatograph.
+The experimental system was not a similarity simulation experi-
+ment, so it did not accord with the similarity law. It was mainly in-
+tended to simulate the conditions of heat storage and dissipation, air
+leakage, air temperature, humidity, and the thickness of ﬂoat coal in
+situ. In the experiment, the necessary conditions for coal spontaneous
+combustion have been met, the typical temperature of the underground
+coal mine (between 15 °C and 30 °C) was assigned as the starting tem-
+perature. The oxidation and heat release of the coal was relied on to
+naturally increase the temperature, ultimately leading to coal com-
+bustion. By continually detecting the temperature and gas changes of
+the coal sample at each point of the experimental furnace, the crucial
+parameters of coal spontaneous combustion, such as characteristic
+temperatures, heat release, spontaneous combustion period, and the gas
+generation rate, could be understood.
+2.1.2. Experimental coal sample and conditions
+Fresh coal samples were obtained from the Dafosi Coal Mine in
+Shaanxi province, China. The proximate and ultimate analyses of the
+experimental coal samples are detailed in Table 1.
+The coal samples were crushed with a jaw crusher and loaded into
+the experimental furnace. The particle size of the crushed coal samples
+and the experimental conditions are listed in Tables 2 and 3, respec-
+tively. The oxidation experiment provides the most favorable condi-
+tions for spontaneous combustion of coal, while the conditions of coal
+spontaneous combustion in the ﬁeld are more complicated and un-
+controllable.
+2.2. In-situ observation experiment
+To validate the performance of the RF approach in practical in-situ
+applications, we still selected the Dafosi Coal Mine as the experimental
+base and performed the in-situ observation experiment by examining
+the gases and temperature in the 40106 fully mechanized top-coal
+caving face. The length of the 40106 working face was 1970 m and the
+width was 200 m. The average thickness of the coal seam was 11.65 m
+and the average height of top-coal caving was 7.65 m. The ventilation
+mode of the working face is illustrated in Fig. 2.
+Table 1
+Proximate and ultimate analyses of the Dafosi coal sample.
+Coal
+sample
+Proximate analysis (wt%)
+Ultimate analysis (wt%)
+Mad
+Aad
+Vad
+FCad
+Cdaf
+Hdaf
+Odaf
+Ndaf
+Sdaf
+Dafosi
+6.17
+8.55
+26.04
+59.24
+82.51
+4.22
+10.12
+0.85
+0.96
+Note: Mad, Aad, Vad, and FCad correspond to air-dried moisture, ash, volatile matter, and
+ﬁxed carbon, respectively; Cdaf, Hdaf, Odaf, Ndaf, and Sdaf correspond to dry ash-free
+carbon, hydrogen, oxygen, nitrogen, and sulfur, respectively.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+65
+
+
+Six measuring points for gases and temperature were arranged along
+the working face to comprehensively master the internal information of
+the gob. The distance between the measuring points was 40 m, as
+shown in Fig. 2. With the advance of the working face, the measuring
+points were continually buried in the gob. The gas samples were ex-
+tracted through a bundle tube and analyzed using the gas chromato-
+graph. The temperature was monitored by using a thermocouple with a
+matching digital temperature measuring instrument. The bundle tubes
+and temperature wires were laid respectively in the intake and return
+airways to reduce the pumping resistance of the pipeline. Furthermore,
+a protective sleeve was used for external protection to prevent the
+bundle tubes and temperature wires from being destroyed by falling
+coals and rocks.
+2.3. Random forest
+Random forest (RF) is a machine learning algorithm that integrates
+multiple decision trees by ensemble learning methods. The trees are
+constructed following the classiﬁcation and regression trees (CART)
+model, but without pruning [34]. The main structure of the RF algo-
+rithm is shown in Fig. 3. Given a training dataset S = {(xi, yi), i = 1, 2,
+…, N}, (X, Y)∈
+×
+R
+R
+M
+, the input matrix X consists of N samples with M
+features, and the output Y is a target vector. The bootstrap resampling
+method is adopted to randomly form ntree sample sets (Sk, k = 1, 2, …,
+ntree) from the original sample set S, where the number of elements of Sk
+is the same as that of S. In bootstrap samples, approximately one-third
+of the data in original sample set S are not drawn, which are called out-
+of-bag (OOB) data; the remaining data are called in-bag data [35].
+Therefore, the sample elements contained in each training sample Sk are
+diﬀerent to ensure the diversity of the constructed decision trees. This
+process is also known as Bagging (bootstrap aggregating) [36]. The
+decision tree modeling is performed for each sample set Sk. In a RF, all
+individual decision trees give a predictive result. For the classiﬁcation
+problem, the majority voting method is used as the ﬁnal output pre-
+diction value. For regression problem, the average result of all in-
+dividuals is calculated to ﬁnd the ﬁnal prediction value.
+In the process of generating the decision tree model, each node does
+not compare all the input variables (features), but randomly selects mtry
+(mtry < M) features from the M features as a subset [37]. The CART
+methodology is used to choose the optimal feature from this subset to
+split. Thus, each tree splits to its maximum size without pruning, and
+the value of mtry is held constant throughout the growth of the forest
+[23]. This method further ensures the diversity of the decision tree
+models in the training process. Even if the same training samples are
+used, the features of each node on the decision tree will diﬀer because
+of the random selection of features, further enriching the diversity of
+the decision trees. A pseudo-code of the RF algorithm is provided in
+Appendix A. Only two parameters of the RF algorithm need to be ad-
+justed for optimal performance, which are the number of trees in the
+forest ntree, and the number of features mtry randomly chosen at each
+split [38]. Generally, increasing the number of trees results in better
+performance. However, there is a threshold of ntree beyond which no
+signiﬁcant gain in performance can be obtained [39]. Furthermore, the
+performance of the model is not highly sensitive to the parameter mtry.
+Sometimes the RF model yields sound performance even mtry = 1 [40].
+The random Forest package [37] was employed to establish the RF
+model in this study. The default values of ntree = 500 and mtry = M/3
+suggested in the package were adopted in current study.
+Because the OOB data is not involved in the tree-building process in
+the RF model, it can be regarded as a test set to estimate the prediction
+error and compute the variable importance [37,41–43]. The prediction
+error is calculated as follows [37]:
+̂
+∑
+=
+−
+−
+=
+n
+y
+y
+MSE
+(
+)
+tree
+i
+n
+i
+i
+OOB
+1
+1
+OOB 2
+tree
+(1)
+̂
+=
+−
+σ
+R
+1 MSE
+/
+y
+RF
+2
+OOB
+2
+(2)
+where MSEOOB is the mean square error of the OOB data prediction, yi is
+the actual value of the dependent variable in the OOB data,
+̂yi
+OOB is the
+predicted value of the OOB data, RRF
+2
+is the R-squared values of the OOB
+data, and
+̂σy
+2 is the variance (n as divisor) of the predicted value of the
+OOB data.
+The RF algorithm estimates the importance of a variable by com-
+paring how much the prediction error increases when the OOB data for
+that variable is permuted randomly and all the other variables remain
+unchanged [23,37,44].
+3. Results and discussion
+3.1. Performance indicators
+To provide a comparison with the proposed RF approach, the BPNN
+and MLR methods were employed to predict the temperature of coal
+spontaneous combustion using the same training and testing samples.
+Several indicators were adopted throughout this paper to evaluate the
+predictive performance of the aforementioned models, including mean
+absolute error (MAE), mean absolute percentage error (MAPE), root-
+mean-square error (RMSE), and the determination coeﬃcient (R2),
+which were deﬁned as follows [45]:
+∑
+=
+−
+=
+n
+f
+y
+MAE
+1
+|
+|
+i
+n
+i
+i
+1
+(3)
+∑
+=
+−
+×
+=
+n
+f
+y
+y
+MAPE
+1
+100%
+i
+n
+i
+i
+i
+1
+(4)
+∑
+=
+−
+=
+n
+f
+y
+RMSE
+1
+(
+)
+i
+n
+i
+i
+1
+2
+(5)
+Table 2
+Screening results of coal sample size.
+Particle size
++10 mm
+−10 mm, +7 mm
+−7 mm, +5 mm
+−5 mm, +3 mm
+−3 mm, +0.9 mm
+−0.9 mm
+Frequency (%)
+0.5
+2.8
+11.9
+23.8
+32
+29
+Note: ‘‘+’’ indicates that the coal sample did not pass through the screen, and ‘‘−’’ indicates that the coal sample passed through the screen.
+Table 3
+Experimental conditions.
+Coal sample
+Average particle size
+(mm)
+Height (m)
+Mass (kg)
+Volume (m3)
+Lump coal density
+(kg/m3)
+Bulk density (kg/
+m3)
+Porosity
+Air supply (m3/
+h)
+Initial temperature
+(°C)
+Dafosi
+2.71
+1.9
+1608.46
+2.148
+1400
+748.82
+0.4651
+0.1–0.4
+19.8
+C. Lei et al.
+Fuel 223 (2018) 63–73
+66
+
+
+∑
+∑
+=
+−
+−
+−
+=
+=
+y
+f
+y
+y
+R
+1
+(
+) /
+(
+)
+i
+n
+i
+i
+i
+n
+i
+2
+1
+2
+1
+2
+(6)
+where fi is the predicted value, yi is the actual value, and y is the mean
+of the actual values.
+3.2. Data and model settings
+3.2.1. Oxidation experiment data
+Coal oxidation at low temperatures (i.e., < 100 °C) is widely ac-
+cepted as the major reason for self-heating and coal spontaneous
+combustion, and the low-temperature stage is considered the key to
+preventing and controlling coal spontaneous combustion [46]. There-
+fore, we conducted the oxidation experiment at low temperatures
+(< 100 °C). After 27 days of the oxidation experiment, the coal tem-
+perature in the furnace had risen from room temperature (19.8 °C) to
+96.89 °C. A total of 285 measurements were obtained through daily gas
+analysis and temperature monitoring. Fig. 4 plots the daily maximum
+temperature in the furnace versus the concentration of the corre-
+sponding gases and the volume of air supply. This ﬁgure intuitively
+indicates the changes in the concentrations of various gases during coal
+oxidation and self-heating with increases in the coal temperature. It
+Fig. 2. Layout of the bundle tube monitoring system in the gob.
+Fig. 3. Flowchart of the RF algorithm.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+67
+
+
+also exhibits the complex nonlinear relationship between coal tem-
+perature and gaseous products. The concentrations of O2, CO, CO2, CH4,
+C2H4, and C2H6 were selected as the input variables and the coal
+temperature was the target output during modeling. Furthermore, to
+ensure the robustness of the model and to avoid overﬁtting, 215 sam-
+ples were used for model training, and the remaining 70 samples (ap-
+proximately 1/4 of the total samples) were adopted for model testing.
+3.2.2. In-situ data
+As the working face was mined and advanced, some of the mea-
+suring points were damaged when the coals and rocks collapsed from
+the roof. Only measuring points No. 1, No. 4 and No. 6 were well
+preserved, from which a total of 220 complete in-situ measurements
+were acquired after 33 days of observation. The O2 concentration in the
+gob decreased to less than 5%, as shown in Fig. 5, where L denotes the
+distance between the measuring points and the working face (m). L and
+the concentrations of O2, CO, CO2, and CH4 were chosen as the inputs
+and the coal temperature T was the target output for the modeling.
+Moreover, 160 samples were used for model training, and 60 samples
+(approximately 1/4 of the total samples) were used for model testing.
+Fig. 6 illuminates the temperature changes and prediction results at
+diﬀerent positions in the gob as the working face advanced. The tem-
+perature in the middle of the gob and air-return side was higher than
+that in the air-intake side at the same distance from the working face.
+Moreover, with the advancement of the working face, the temperature
+in the gob exhibited a general trend of ﬁrst increasing and then de-
+creasing. According to the law of temperature variation in a gob, this
+trend was divided into four stages: Stage 1: within 20 m from the
+working face, the temperature in the gob was relatively stable; Stage 2:
+at a distance of 20–80 m from the working face, the temperature in the
+gob increased rapidly; Stage 3: at a distance of 80 to 120 m from the
+working face, the temperature rise slowed in the gob, eventually
+reaching the maximum temperature; Stage 4: at distance greater than
+120 m from the working face, the temperature in the gob started to
+decrease. The stage characteristics of coal oxidation in the gob were
+mainly attributable to air leakage and the compaction status of the gob.
+Fig. 4. Relationship between volume of air supply, gas concentrations, and temperature during natural temperature rise.
+Fig. 5. Visualization of data acquired from the in-situ experiment.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+68
+
+
+As the working face advances in the mining process, the gob is con-
+tinually compacted by coals and rocks falling from the roof, the air
+leakage reduces accordingly, resulting in the coal oxidation and self-
+heating increasing ﬁrst and then decreasing.
+3.2.3. Models settings
+In this paper, the widely used BPNN model with a single hidden
+layer was established to predict the coal temperature. The transfer
+functions of the hidden layer and output layer were the tan-sigmoid and
+log-sigmoid functions, respectively. Moreover, because the number of
+input variables diﬀered in the modeling for the oxidation experiment
+data and that for the in-situ data, the numbers of neurons in the hidden
+layer were set to 13 and 11, respectively, to ensure the predictive eﬀect
+of the BPNN model.
+MLR is a classical method where the dependent variable is predicted
+or estimated by the optimal combination of multiple independent
+variables, and it has been broadly applied for exploring relationships
+between independent and dependent variables. In this study, the re-
+gress function was employed to implement MLR modeling.
+3.3. Prediction and validation of coal spontaneous combustion
+The predicted results of the training and testing samples for the
+oxidation experiment data are displayed in Fig. 7(a), which graphically
+presents the predicted characteristics of the three models. As it is
+shown, the predicted results of RF model for the training and testing
+samples were mostly distributed on the zero-error line y = x, indicating
+that the prediction results ﬁtted well with the actual values. The pre-
+dicted values of the training samples for the BPNN model were in
+agreement with the actual values, but the prediction results of some
+testing samples were distributed far from the zero-error line y = x,
+yielding a large error and revealing that the generalization ability of the
+model is inferior to that of the RF model. However, larger prediction
+errors were generated in the MLR model and more predicted values
+Fig. 6. Temperature changes and prediction results in the gob with the advancing working face.
+Fig. 7. Scatter plot of predicted and measured coal temperature based on the: (a) oxidation experiment data and (b) in-situ data.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+69
+
+
+deviated from zero-error line y = x. When the in-situ data were applied
+to verify the performance of the models, the predicted results conﬁrmed
+the aforementioned characteristics, as shown in Figs. 7(b) and 6. Ad-
+ditionally, the features of the three models were further substantiated
+by the absolute error presented in Fig. 8. The MLR model produced the
+least accurate prediction results for both the oxidation experiment data
+and the in-situ data. This model not only had the highest prediction
+error in the testing stage, but also exhibited the highest deviation at the
+training stage. Therefore, the linear model was unsatisfactory for pre-
+dicting coal spontaneous combustion, and the poor nonlinear mapping
+capability of MLR model was manifested. The nonlinear relationship
+between the temperature and gaseous products of coal spontaneous
+combustion was further revealed.
+When the oxidation experiment data were employed to establish the
+RF model for predicting the temperature of coal spontaneous combus-
+tion, ideal prediction results were obtained, as depicted in Figs. 7(a)
+and 8(a). Almost no variation existed in the prediction results between
+the training and testing samples. The points of all predicted values
+basically coincided with the zero-error line y = x, demonstrating that
+the RF model possessed high accuracy and generalization ability. Fur-
+thermore, the in-situ data were adopted to establish and verify the RF
+model for predicting coal spontaneous combustion. The RF model still
+exhibited satisfactory predictive performance, as given in Figs. 7(b) and
+8(b), which further validated the suitability of the RF model and its
+practical application performance. The predicted results of the training
+samples for the BPNN model were the most accurate because more
+Fig. 8. Box plot of absolute error for the three models at the training and testing stages based on the: (a) oxidation experiment data and (b) in-situ data.
+Fig. 9. Prediction error and corresponding determination coeﬃcient for OOB data based on the: (a) oxidation experiment data and (b) in-situ data.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+70
+
+
+absolute error points concentrated in the vicinity of 0 °C, as presented in
+Fig. 8. However, the predicted results of testing samples were less re-
+markable, because some predicted values deviated from the targets. For
+example, for both the oxidation experiment data and the in-situ data,
+the maximum absolute error of the prediction results was as low as 2.92
+and 1.75 °C, respectively, in the training samples, but as high as 22.8
+and 5 °C, respectively, in the testing samples.
+Fig. 9 plots the prediction errors and corresponding determination
+coeﬃcients where the OOB data were used as the test sets to implement
+the prediction in the RF modeling. It was found that both the oxidation
+experiment data and the in-situ data were introduced to establish the
+RF model, the training processes for the prediction of coal spontaneous
+combustion were stopped after the generation of 500 trees. MSEOOB and
+RRF
+2
+remained nearly unchanged when the number of trees exceeded
+100, meaning that the RF model met the minimum error, in other
+words, the OOB error stabilized after approximately 100 trees for both
+input sets. Moreover, it also shows that after the number of trees
+reached a certain value, the changes in the number of trees did not
+substantially aﬀect the predictive eﬀect of the RF model, which further
+conﬁrmed the stability and robustness of the RF model.
+As mentioned earlier, the RF method has a great ability to quantify
+the importance of each input variable to the output target based on the
+OOB data in the modeling process. Fig. 10 shows the importance of
+each variable for the temperature prediction in the RF modeling (the
+oxidation experiment data was used as an example for analysis). As
+seen in Fig. 10, CO, CO2, C2H4, and O2 had a considerable inﬂuence on
+the temperature prediction. These results are in agreement with the
+practical application on index gas, which has shown that, in addition to
+O2, CO2, and C2H4, which are widely used as the key gases to forecast
+coal spontaneous combustion in the coal mines [8,9,12,47], CO is a
+particularly reliable indicator for detecting the spontaneous combustion
+in a gob and estimating its progression.
+The key for testing the validity and practicability of an approach is
+its practical application in situ. Fig. 11 presents the scatter plot of the
+percentage error of the predicted results versus actual values in the
+training and testing stages for the three models based on the in-situ
+data. As can be seen from the ﬁgure, the percentage errors of the
+training samples and the testing samples for the RF model were almost
+all in the range of [−3%, 3%]. The training samples of the BPNN model
+exhibited a slightly higher prediction accuracy than the RF model, but
+numerous prediction points of the testing samples were distributed
+outside the range of [−3%, 3%], which suggested that the general-
+ization ability of the BPNN model is not so good, overﬁtting may occur
+in the modeling process, which can also be illustrated in conjunction
+with Figs. 7(b) and 8(b).
+To further quantify and compare the predictive performance of each
+model, the results of the aforementioned performance indicators MAE,
+MAPE, RMSE, and R2 are listed in Table 4. It turned out that the RF
+model not only obtained satisfactory prediction results (MAE < 1.3 °C,
+MAPE < 2.4%, RMSE < 1.6, and R2 > 0.99) based on the oxidation
+experiment data, but also accurately predicted coal spontaneous com-
+bustion
+(MAE < 0.7 °C,
+MAPE < 1.8%,
+RMSE < 0.9,
+and
+R2 > 0.96) when it was applied to the in-situ data. Although the BPNN
+model outperformed the RF model at the training stage, the predictive
+performance of the BPNN at the testing stage was less impressive than
+that of the RF model. The underlying reason is that the RF model in-
+tegrates numerous decision trees, which form a powerful nonlinear
+processor rather than the principle of training errors applied to the
+BPNN model [43,48,49]. Furthermore, MAPE values less than 3%
+(which is usually used as an engineering requirement) and relatively
+high R2 are often considered as a standard to evaluate the performance
+of a predictive model [45]. Therefore, based on the above comparison
+and analysis, the proposed RF approach possesses advantages such as
+high prediction accuracy, strong generalization ability, and great
+practical performance, which suggests that the RF model is more sui-
+table for the prediction of coal spontaneous combustion and has broad
+application prospects.
+Fig. 10. Variable importance for the oxidation experiment data.
+Fig. 11. Percentage error distribution of the three models for the in-situ data at the training and testing stages.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+71
+
+
+4. Conclusions
+In this study, a RF approach was proposed to predict the tempera-
+ture of coal spontaneous combustion based on a large-scale oxidation
+experiment. An in-situ observation experiment was implemented to
+construct and verify the RF model. Moreover, the BPNN and MLR
+methods were adopted to compare with the presented RF model. The
+results were as follows:
+(1) The RF model was established based on the oxidation experiment
+data. Concentrations of O2, CO, CO2, CH4, C2H4, and C2H6, which
+were selected as the inputs, accurately predicted the temperature of
+coal spontaneous combustion. The predicted results revealed that
+the RF model has high accuracy, as well as generalization ability.
+Although the BPNN model delivered the most reliable predictions at
+the training stage, the results at the testing stage were inferior to
+those of the RF model.
+(2) The RF approach still achieved great predictive performance
+(MAE < 0.7 °C, MAPE < 1.8%, RMSE < 0.9, and R2 > 0.96)
+when it was applied to the in-situ data. Moreover, the OOB error
+stabilized after approximately 100 trees for both input sets in the
+course of the modeling. Large variations existed in the performance
+indicators between the training and testing stages for the BPNN
+model, and a similar trend was reﬂected in the prediction based on
+the oxidation experiment data. These ﬁndings demonstrate that the
+RF model possesses strong generalization capacity with stability
+and applicability.
+(3) The MLR model had the worst predictive performance for both the
+oxidation experiment data and the in-situ data, indicating that the
+nonlinear mapping capability of the MLR model was unsatisfactory,
+and that linear regression methods are not ideal for predicting coal
+spontaneous combustion. Furthermore, the nonlinear relationship
+between the temperature and gaseous products of coal spontaneous
+combustion was further revealed.
+Acknowledgements
+The authors gratefully acknowledge Distinguished Chair Professor
+Chi-Min Shu of National Yunlin University of Science and Technology
+(Douliou, Yunlin, Taiwan) and Wallace Academic Editing for their
+brilliant modiﬁcations. This work was supported by the National Nature
+Science Foundation Funded Project of China [Grant Nos.: 51504186;
+51574193], Industrial Technology Research of Shaanxi Province
+Government [Grant No.: 2016GY–191].
+Appendix A.
+RF algorithm pseudo-code
+Input:
+1. Training samples S = {(xi, yi), i = 1, 2, …, N}, (X, Y)∈
+×
+R
+R
+M
+2. Testing samples xt∈RMfor i from 1 to ntree
+(1) Randomly form the bootstrap sample Si from the original training
+set S with replacement
+(2) Generate a non-pruning decision tree hi via Si:
+a. Randomly select mtry features from M features
+b. Select the optimal feature from the mtry features of each node to
+split
+c. Split until the tree grows to its maximum sizeend
+Output:
+1. A set of decision trees {hi, i = 1, 2, …, ntree}
+2. For the testing samples, the decision tree hi outputs the predictor
+hi(xt)
+Regression:
+=
+∑=
+f x
+h x
+( )
+( )
+t
+n
+i
+n
+i
+t
+1
+1
+tree
+tree
+Classiﬁcation:
+=
+=
+f x
+majority vote h x
+( )
+{
+( )}
+t
+i
+t
+i
+n
+1
+tree
+References
+[1] Song Z, Kuenzer C. Coal ﬁres in China over the last decade: a comprehensive review.
+Int J Coal Geol 2014;133:72–99.
+[2] Wu J, Liu X. Risk assessment of underground coal ﬁre development at regional
+scale. Int J Coal Geol 2011;86:87–94.
+[3] Querol X, Izquierdo M, Monfort E, Alvarez E, Font O, Moreno T, et al.
+Environmental characterization of burnt coal gangue banks at Yangquan, Shanxi
+Province, China. Int J Coal Geol 2008;75:93–104.
+[4] Kuenzer C, Stracher GB. Geomorphology of coal seam ﬁres. Geomorphology
+2012;138:209–22.
+[5] Deng J, Xiao Y, Li Q, Lu J, Wen H. Experimental studies of spontaneous combustion
+and anaerobic cooling of coal. Fuel 2015;157:261–9.
+[6] Xia T, Zhou F, Liu J, Kang J, Gao F. A fully coupled hydro-thermo-mechanical model
+for the spontaneous combustion of underground coal seams. Fuel 2014;125:106–15.
+[7] Deng J, Wen H, Xu J. Prediction theory and technology of coal spontaneous com-
+bustion. Xi’an (PR China): Shaanxi Science and Technology Press; 2001.
+[8] Singh AK, Singh RVK, Singh MP, Chandra H, Shukla NK. Mine ﬁre gas indices and
+their application to Indian underground coal mine ﬁres. Int J Coal Geol
+2007;69:192–204.
+[9] Liu W, Qin Y. A quantitative approach to evaluate risks of spontaneous combustion
+in longwall gobs based on CO emissions at upper corner. Fuel 2017;210:359–70.
+[10] Zhu H, Song Z, Tan B, Hao Y. Numerical investigation and theoretical prediction of
+self-ignition characteristics of coarse coal stockpiles. J Loss Prevent Proc
+2013;26:236–44.
+[11] Song Z, Zhu H, Jia G, He C. Comprehensive evaluation on self-ignition risks of coal
+stockpiles using fuzzy AHP approaches. J Loss Prevent Proc 2014;32:78–94.
+[12] Xie J, Xue S, Cheng W, Wang G. Early detection of spontaneous combustion of coal
+in underground coal mines with development of an ethylene enriching system. Int J
+Coal Geol 2011;85:123–7.
+[13] Zhu J, He N, Li D. The relationship between oxygen consumption rate and tem-
+perature during coal spontaneous combustion. Safety Sci 2012;50:842–5.
+[14] Hu X, Yang S, Zhou X, Yu Z, Hu C. Coal spontaneous combustion prediction in gob
+using chaos analysis on gas indicators from upper tunnel. J Nat Gas Sci Eng
+2015;26:461–9.
+[15] Zhang Y, Wu G, Meng X, Wang G. Prediction of oxygen concentration and tem-
+perature distribution in loose coal based on BP neural network. Min Sci Technol
+2009;19:216–9.
+[16] Wang L, Ren T, Nie B, Chen Y, Lv C, Tang H, et al. Development of a spontaneous
+combustion TARPs system based on BP neural network. Int J Min Sci Technol
+2015;25:803–10.
+[17] Deng J, Lei C, Xiao Y, Cao K, Ma L, Wang W, et al. Determination and prediction on
+“three zones” of coal spontaneous combustion in a gob of fully mechanized caving
+face. Fuel 2018;211:458–70.
+[18] Hagiwara K, Fukumizu K. Relation between weight size and degree of over-ﬁtting in
+neural network regression. Neural Netw 2008;21:48–58.
+[19] Cao G, Wu L. Support vector regression with fruit ﬂy optimization algorithm for
+seasonal electricity consumption forecasting. Energy 2016;115:734–45.
+[20] Cherkassky V, Ma Y. Practical selection of SVM parameters and noise estimation for
+SVM regression. Neural Netw 2004;17:113–26.
+[21] Shen L, Chen H, Yu Z, Kang W, Zhang B, Li H, et al. Evolving support vector
+Table 4
+Summary of the prediction results based on the oxidation experiment data and in-situ
+data.
+Data sources
+Models
+Performance indicators
+MAE (°C)
+MAPE (%)
+RMSE
+R2
+Oxidation
+experiment
+data
+RF
+1.149a/
+1.216b
+2.329a/
+2.385b
+1.529a/
+1.576b
+0.9954a/
+0.9947b
+BPNN
+0.571a/
+3.458b
+1.214a/
+5.453b
+0.770a/
+6.065b
+0.9988a/
+0.9213b
+MLR
+5.619a/
+5.161b
+11.791a/
+9.530b
+7.323a/
+6.967b
+0.8950a/
+0.8962b
+In-situ data
+RF
+0.482a/
+0.615b
+1.438a/
+1.796b
+0.625a/
+0.827b
+0.9824a/
+0.9687b
+BPNN
+0.286a/
+1.008b
+0.841a/
+3.035b
+0.403a/
+1.626b
+0.9927a/
+0.8790b
+MLR
+1.874a/
+1.726b
+5.751a/
+5.169b
+2.154a/
+1.969b
+0.7911a/
+0.8227b
+Note: a refers to the training samples and b refers to the testing samples.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+72
+
+
+machines using fruit ﬂy optimization for medical data classiﬁcation. Knowl-Based
+Syst 2016;96:61–75.
+[22] Wu C, Tzeng G, Lin R. A Novel hybrid genetic algorithm for kernel function and
+parameter optimization in support vector regression. Expert Syst Appl
+2009;36:4725–35.
+[23] Breiman L. Random Forests. Mach Learn 2001;45:5–32.
+[24] Ni D, Ji X, Wu M, Wang W, Deng X, Hu Z, et al. Automatic cystocele severity
+grading in transperineal ultrasound by random forest regression. Pattern Recogn
+2017;63:551–60.
+[25] Zhang J, Chen Y, Bekkers E, Wang M, Dashtbozorg B, Romeny B. Retinal vessel
+delineation using a brain-inspired wavelet transform and random forest. Pattern
+Recogn 2017;69:107–23.
+[26] Zhang H, Wu P, Yin A, Yang X, Zhang M, Gao C. Prediction of soil organic carbon in
+an intensively managed reclamation zone of eastern China: a comparison of mul-
+tiple linear regressions and the random forest model. Sci Total Environ
+2017;592:704–13.
+[27] Brokamp C, Jandarov R, Rao MB, LeMasters G, Ryan P. Exposure assessment models
+for elemental components of particulate matter in an urban environment: a com-
+parison of regression and random forest approaches. Atmos Environ
+2017;151:1–11.
+[28] Jones FC, Plewes R, Murison L, MacDougall MJ, Sinclair S, Davies C, et al. Random
+forests as cumulative eﬀects models: a case study of lakes and rivers in Muskoka,
+Canada. J Environ Manage 2017;201:407–24.
+[29] Shahbazi B, Chelgani SC, Matin SS. Prediction of froth ﬂotation responses based on
+various conditioning parameters by Random Forest method. Colloids Surf A
+2017;529:936–41.
+[30] Matin SS, Chelgani SC. Estimation of coal gross caloriﬁc value based on various
+analyses by random forest method. Fuel 2016;177:274–8.
+[31] Chelgani SC, Matin SS, Makaremi S. Modeling of free swelling index based on
+variable importance measurements of parent coal properties by random forest
+method. Measurement 2016;94:416–22.
+[32] Chelgani SC, Matin SS, Hower JC. Explaining relationships between coke quality
+index and coal properties by random Forest method. Fuel 2016;182:754–60.
+[33] Matin SS, Hower JC, Farahzadi L, Chelgani SC. Explaining relationships among
+various coal analyses with coal grindability index by random forest. Int J Miner
+Process 2016;155:140–6.
+[34] Breiman L, Friedman J, Olshen R, Stone C. Classiﬁcation and regression trees.
+Belmont (California): Wadsworth International Group; 1984.
+[35] Ibrahim IA, Khatib T. A novel hybrid model for hourly global solar radiation
+prediction using random forests technique and ﬁreﬂy algorithm. Energ Convers
+Manage 2017;138:413–25.
+[36] Breiman L. Bagging predictors. Mach Learn 1996;24:123–40.
+[37] Liaw A, Wiener M. Classiﬁcation and regression by random forest. R News
+2002;2:18–22.
+[38] Guo L, Chehata N, Mallet C, Boukir S. Relevance of airborne lidar and multispectral
+image data for urban scene classiﬁcation using random forests. ISPRS J
+Photogramm 2011;66:56–66.
+[39] Oshiro TM, Perez PS, Baranauskas JA. How many trees in a random forest? In:
+Perner P (Ed.), Machine learning and data mining in pattern recognition. MLDM
+2012, Lecture notes in computer science, 7376. Springer, Berlin, Heidelberg; 2012.
+p. 154–68.
+[40] Yu P, Yang T, Chen S, Kuo C, Tseng H. Comparison of random forests and support
+vector machine for real-time radar-derived rainfall forecasting. J Hydrol
+2017;552:92–104.
+[41] Genuer R, Poggi J, Tuleau-Malot C. Variable selection using random forests. Pattern
+Recogn Lett 2010;31:2225–36.
+[42] Janitza S, Tutz G, Boulesteix A. Random forest for ordinal responses: prediction and
+variable selection. Comput Stat Data Anal 2016;96:57–73.
+[43] Miraboutalebi SM, Kazemi P, Bahrami P. Fatty acid methyl ester (FAME) compo-
+sition used for estimation of biodiesel cetane number employing random forest and
+artiﬁcial neural networks: a new approach. Fuel 2016;166:143–51.
+[44] Hapfelmeier A, Hothorn T, Ulm K, Strobl C. A new variable importance measure for
+random forests with missing data. Stat Comput 2014;24:21–34.
+[45] Feng Q, Zhang J, Zhang X, Wen S. Proximate analysis based prediction of gross
+caloriﬁc value of coals: a comparison of support vector machine, alternating con-
+ditional expectation and artiﬁcial neural network. Fuel Process Technol
+2015;129:120–9.
+[46] Wang H, Dlugogorski BZ, Kennedy EM. Coal oxidation at low temperatures: oxygen
+consumption, oxidation products, reaction mechanism and kinetic modelling. Prog
+Energ Combust 2003;29:487–513.
+[47] Lu P, Liao GX, Sun JH, Li PD. Experimental research on index gas of the coal
+spontaneous at low-temperature stage. J Loss Prevent Proc 2004;17:243–7.
+[48] Sunphorka S, Chalermsinsuwan B, Piumsomboon P. Artiﬁcial neural network model
+for the prediction of kinetic parameters of biomass pyrolysis from its constituents.
+Fuel 2017;193:142–58.
+[49] Deb C, Eang LS, Yang J, Santamouris M. Forecasting diurnal cooling energy load for
+institutional buildings using artiﬁcial neural networks. Energy Build
+2016;121:284–97.
+C. Lei et al.
+Fuel 223 (2018) 63–73
+73
