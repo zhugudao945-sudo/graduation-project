@@ -366,6 +366,17 @@ def predict(model: nn.Module, x_seq: np.ndarray, baseline_scaled: np.ndarray, ba
     return np.concatenate(preds, axis=0)
 
 
+def save_model(model: nn.Module, path: Path, model_name: str, config: Dict[str, object], input_dim: int, seq_len: int, output_dim: int) -> None:
+    """保存模型及其配置"""
+    torch.save({
+        'model_state_dict': model.state_dict(),
+        'model_name': model_name,
+        'config': config,
+        'input_dim': input_dim,
+        'seq_len': seq_len,
+        'output_dim': output_dim
+    }, path)
+
 def train_one_config(
     model_name: str,
     config: Dict[str, float | int],
@@ -374,6 +385,7 @@ def train_one_config(
     batch_size: int,
     epochs: int,
     seed: int,
+    out_dir: Path,
 ) -> Tuple[float, Dict[str, object]]:
     set_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -434,6 +446,19 @@ def train_one_config(
 
     if best_state is not None:
         model.load_state_dict(best_state)
+
+    # 保存训练好的模型
+    model_dir = out_dir / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    save_model(
+        model,
+        model_dir / f"{model_name}.pt",
+        model_name,
+        config,
+        splits["x_fit"].shape[-1],
+        splits["x_fit"].shape[1],
+        splits["y_fit"].shape[-1]
+    )
 
     pred_scaled = predict(model, splits["x_test"], splits["base_test_scaled"], batch_size, device)
     pred_raw = inverse_targets(pred_scaled, y_scaler)
@@ -501,18 +526,16 @@ def main() -> int:
     splits["y_fit_scaled"] = transform_target_like(splits["y_fit"], y_scaler)
     splits["y_val_scaled"] = transform_target_like(splits["y_val"], y_scaler)
 
+    # 使用超参数优化的结果作为搜索空间
     search_space = {
         "cnn": [
-            {"conv_channels": 64, "hidden_size": 64, "dropout": 0.15, "lr": 1e-3, "weight_decay": 1e-4},
-            {"conv_channels": 96, "hidden_size": 64, "dropout": 0.20, "lr": 7e-4, "weight_decay": 1e-4},
+            {"conv_channels": 128, "hidden_size": 128, "dropout": 0.20405363293872578, "lr": 0.0036132961727583885, "weight_decay": 0.0008808975614224908},
         ],
         "cnn_lstm_attention": [
-            {"conv_channels": 64, "hidden_size": 128, "dropout": 0.20, "lr": 1e-3, "weight_decay": 1e-4},
-            {"conv_channels": 96, "hidden_size": 160, "dropout": 0.20, "lr": 7e-4, "weight_decay": 1e-4},
+            {"conv_channels": 96, "hidden_size": 256, "dropout": 0.10989547730377086, "lr": 0.0036215687701425855, "weight_decay": 1.2628054800609227e-05},
         ],
         "cnn_bigru_attention": [
-            {"conv_channels": 64, "hidden_size": 128, "dropout": 0.20, "lr": 1e-3, "weight_decay": 1e-4},
-            {"conv_channels": 96, "hidden_size": 160, "dropout": 0.20, "lr": 7e-4, "weight_decay": 1e-4},
+            {"conv_channels": 32, "hidden_size": 128, "dropout": 0.2583378288930537, "lr": 0.00042404992780476717, "weight_decay": 5.065117901452828e-05},
         ],
     }
 
@@ -533,6 +556,7 @@ def main() -> int:
                 batch_size=args.batch_size,
                 epochs=args.epochs,
                 seed=args.seed + idx,
+                out_dir=out_dir
             )
             if val_score < best_val:
                 best_val = val_score

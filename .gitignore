@@ -1,0 +1,47 @@
+# Python virtual environment
+venv/
+ENV/
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# IDE settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+*.swp
+
+# Output directories
+forecast_outputs*/
+*.csv
+*.png
+*.zip
+
+# Log files
+*.log
+
+# Configuration files
+.env
+*.env
+settings.local.json
+
+# Flask
+instance/
+.pytest_cache/
+
+# Claude Code
+.claude/

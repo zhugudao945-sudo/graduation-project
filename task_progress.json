@@ -1,0 +1,29 @@
+{
+  "tasks": [
+    {
+      "id": 1,
+      "name": "第一阶段：数据预处理优化",
+      "status": "completed",
+      "description": "已完成数据预处理优化，包括特征重要性分析、特征选择、标准化和滑动窗口优化"
+    },
+    {
+      "id": 2,
+      "name": "第二阶段：超参数调优",
+      "status": "completed",
+      "description": "超参数调优已完成，包括 CNN、CNN-LSTM-Attention 和 CNN-BiGRU-Attention 模型"
+    },
+    {
+      "id": 3,
+      "name": "第三阶段：模型架构改进",
+      "status": "completed",
+      "description": "模型架构改进已完成，使用超参数优化的结果重新训练了三个模型，性能有所提升"
+    },
+    {
+      "id": 4,
+      "name": "第四阶段：集成学习与验证",
+      "status": "completed",
+      "description": "集成学习与验证已完成，训练了三个模型并生成了预测结果"
+    }
+  ],
+  "last_updated": "2026-04-10 16:40:00"
+}
