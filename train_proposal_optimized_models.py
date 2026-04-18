@@ -14,7 +14,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, RobustScaler, PowerTransformer
 
 
 def parse_args() -> argparse.Namespace:
@@ -31,6 +31,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=64, help="Batch size")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     parser.add_argument("--output-dir", default="forecast_outputs_proposal_opt", help="Output directory")
+    parser.add_argument("--model", default=None, help="Specify model type to train (e.g., simple_lstm, simple_gru, simple_cnn, bp, cnn_lstm)")
+    parser.add_argument("--scaler", default="robust", choices=["standard", "robust", "power", "log_standard"],
+                        help="Scaler method: standard (StandardScaler), robust (RobustScaler, better for outliers), power (PowerTransformer, handles skewed distributions), log_standard (log transform + StandardScaler)")
     return parser.parse_args()
 
 
@@ -103,13 +106,109 @@ def clean_raw_dataframe(df: pd.DataFrame, value_cols: Sequence[str]) -> pd.DataF
 
 
 def build_engineered_features(df: pd.DataFrame, feature_cols: Sequence[str]) -> pd.DataFrame:
+    """
+    改进的特征工程函数，专门针对气体浓度预测优化
+    为气体浓度变量添加专门的特征处理方法，提高预测精度
+    """
     base = df.loc[:, feature_cols].copy()
+
+    # 基础特征（原始值）
+    features = [base]
+
+    # 1. 差分特征（捕捉趋势）
     diff1 = base.diff().fillna(0.0).add_prefix("diff1__")
-    roll_mean3 = base.rolling(window=3, min_periods=1).mean().add_prefix("mean3__")
-    roll_std3 = base.rolling(window=3, min_periods=1).std().fillna(0.0).add_prefix("std3__")
-    ema3 = base.ewm(span=3, adjust=False).mean().add_prefix("ema3__")
-    smooth = base.rolling(window=3, min_periods=1).median().add_prefix("median3__")
-    engineered = pd.concat([base, diff1, roll_mean3, roll_std3, ema3, smooth], axis=1)
+    features.append(diff1)
+
+    # 针对气体浓度的二阶差分特征
+    gas_vars = [col for col in feature_cols if 'CO' in col or 'C2H4' in col]
+    for col in gas_vars:
+        diff2_col = base[col].diff(2).fillna(0.0).rename(f"diff2__{col}")
+        features.append(diff2_col)
+
+    # 2. 滚动统计特征（捕捉局部趋势和波动）
+    temp_vars = [col for col in feature_cols if '温度测点' in col]
+
+    # 气体浓度变量使用专门优化的窗口
+    for col in gas_vars:
+        # 移动平均
+        mean3_col = base[col].rolling(window=3, min_periods=1).mean().rename(f"mean3__{col}")
+        mean7_col = base[col].rolling(window=7, min_periods=1).mean().rename(f"mean7__{col}")
+        mean10_col = base[col].rolling(window=10, min_periods=1).mean().rename(f"mean10__{col}")
+        features.extend([mean3_col, mean7_col, mean10_col])
+        # 移动标准差
+        std5_col = base[col].rolling(window=5, min_periods=1).std().fillna(0.0).rename(f"std5__{col}")
+        std10_col = base[col].rolling(window=10, min_periods=1).std().fillna(0.0).rename(f"std10__{col}")
+        features.extend([std5_col, std10_col])
+        # 移动中位数
+        median5_col = base[col].rolling(window=5, min_periods=1).median().rename(f"median5__{col}")
+        features.append(median5_col)
+
+    # 温度变量使用较小窗口
+    for col in temp_vars:
+        # 移动平均
+        mean3_col = base[col].rolling(window=3, min_periods=1).mean().rename(f"mean3__{col}")
+        features.append(mean3_col)
+        # 移动标准差
+        std3_col = base[col].rolling(window=3, min_periods=1).std().fillna(0.0).rename(f"std3__{col}")
+        features.append(std3_col)
+
+    # 3. 气体浓度专门化统计特征（捕捉整体分布特性）
+    for col in gas_vars:
+        # 相对变化率
+        pct_change = base[col].pct_change().fillna(0.0).rename(f"pct_change__{col}")
+        features.append(pct_change)
+        # 与移动平均的偏差
+        ma5_bias = (base[col] - base[col].rolling(window=5, min_periods=1).mean()).rename(f"ma5_bias__{col}")
+        features.append(ma5_bias)
+        # 累积和特征
+        cumulative_sum = base[col].cumsum().rename(f"cumulative_sum__{col}")
+        features.append(cumulative_sum)
+        # 累积百分比变化
+        cumulative_pct = (base[col] / base[col].expanding().mean()).fillna(0.0).rename(f"cumulative_pct__{col}")
+        features.append(cumulative_pct)
+        # 指数移动平均
+        ema5_col = base[col].ewm(span=5, adjust=False).mean().rename(f"ema5__{col}")
+        features.append(ema5_col)
+
+    # 4. 交叉变量特征（捕捉变量间关系）
+    # 只保留最相关的交互特征
+    selected_temp_gas_pairs = [
+        ('温度测点1', '1-CO'),
+        ('温度测点2', '1-CO'),
+        ('温度测点3', '1-CO'),
+        ('温度测点1', '1-C2H4'),
+        ('温度测点2', '1-C2H4'),
+        ('温度测点3', '1-C2H4'),
+    ]
+
+    for temp_col, gas_col in selected_temp_gas_pairs:
+        # 温度与气体浓度的乘积
+        product_col = (base[temp_col] * base[gas_col]).rename(f"product__{temp_col}x{gas_col}")
+        features.append(product_col)
+        # 温度与气体浓度的比值
+        ratio_col = (base[temp_col] / (base[gas_col] + 1e-8)).rename(f"ratio__{temp_col}x{gas_col}")
+        features.append(ratio_col)
+
+    # 气体浓度间的交叉特征
+    for i in range(len(gas_vars)):
+        for j in range(i + 1, len(gas_vars)):
+            col1, col2 = gas_vars[i], gas_vars[j]
+            # 气体浓度比值
+            ratio_col = (base[col1] / (base[col2] + 1e-8)).rename(f"ratio__{col1}x{col2}")
+            features.append(ratio_col)
+            # 气体浓度乘积
+            product_col = (base[col1] * base[col2]).rename(f"product__{col1}x{col2}")
+            features.append(product_col)
+
+    # 合并所有特征
+    engineered = pd.concat(features, axis=1)
+
+    # 处理可能的无穷大值和缺失值
+    engineered = engineered.replace([np.inf, -np.inf], np.nan)
+    engineered = engineered.fillna(0.0)
+    engineered = engineered.clip(lower=-1e4, upper=1e4)  # 限制极端值
+
+    print(f"特征工程完成: {len(base.columns)} -> {len(engineered.columns)} 个特征")
     return engineered
 
 
@@ -178,26 +277,76 @@ def split_windowed(windowed: Windowed, train_ratio: float, val_ratio_within_trai
     }
 
 
-def fit_scalers(x_fit: np.ndarray, y_fit: np.ndarray) -> Tuple[StandardScaler, StandardScaler]:
-    x_scaler = StandardScaler()
-    y_scaler = StandardScaler()
+def fit_scalers(x_fit: np.ndarray, y_fit: np.ndarray, use_robust: bool = False, use_power_transform: bool = False, use_log_transform: bool = False) -> Tuple[object, object]:
+    """
+    拟合数据标准化器，支持多种标准化方法
+
+    参数:
+        x_fit: 特征数据
+        y_fit: 目标数据
+        use_robust: 是否使用RobustScaler（对异常值更鲁棒）
+        use_power_transform: 是否使用PowerTransformer（处理非线性分布）
+        use_log_transform: 是否使用对数变换（处理小值数据）
+
+    返回:
+        特征数据标准化器, 目标数据标准化器
+    """
+    # 对数变换处理，确保数据为非负值
+    if use_log_transform:
+        # 添加一个小的常数，确保所有值都是正数
+        eps = 1e-8
+        x_fit = np.log1p(np.abs(x_fit) + eps) * np.sign(x_fit)
+        y_fit = np.log1p(np.abs(y_fit) + eps) * np.sign(y_fit)
+
+    if use_robust:
+        x_scaler = RobustScaler()
+        y_scaler = RobustScaler()
+    elif use_power_transform:
+        x_scaler = PowerTransformer(method='yeo-johnson')
+        y_scaler = PowerTransformer(method='yeo-johnson')
+    else:
+        x_scaler = StandardScaler()
+        y_scaler = StandardScaler()
+
     x_scaler.fit(x_fit.reshape(-1, x_fit.shape[-1]))
     y_scaler.fit(y_fit)
+
+    # 保存对数变换标志
+    x_scaler.use_log_transform = use_log_transform
+    y_scaler.use_log_transform = use_log_transform
     return x_scaler, y_scaler
 
 
 def transform_sequence(x: np.ndarray, scaler: StandardScaler) -> np.ndarray:
+    """
+    转换序列数据，支持对数变换
+    """
+    if hasattr(scaler, 'use_log_transform') and scaler.use_log_transform:
+        eps = 1e-8
+        x = np.log1p(np.abs(x) + eps) * np.sign(x)
     shape = x.shape
     out = scaler.transform(x.reshape(-1, shape[-1])).reshape(shape)
     return out.astype(np.float32)
 
 
 def transform_target_like(x: np.ndarray, scaler: StandardScaler) -> np.ndarray:
+    """
+    转换目标数据，支持对数变换
+    """
+    if hasattr(scaler, 'use_log_transform') and scaler.use_log_transform:
+        eps = 1e-8
+        x = np.log1p(np.abs(x) + eps) * np.sign(x)
     return scaler.transform(x).astype(np.float32)
 
 
 def inverse_targets(x: np.ndarray, scaler: StandardScaler) -> np.ndarray:
-    return scaler.inverse_transform(x)
+    """
+    逆转换目标数据，支持对数变换
+    """
+    x = scaler.inverse_transform(x)
+    if hasattr(scaler, 'use_log_transform') and scaler.use_log_transform:
+        x = np.expm1(np.abs(x)) * np.sign(x)
+    return x
 
 
 def safe_mape(y_true: np.ndarray, y_pred: np.ndarray) -> float:
@@ -207,13 +356,54 @@ def safe_mape(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     return float(np.mean(np.abs((y_pred[mask] - y_true[mask]) / y_true[mask])) * 100.0)
 
 
+def safe_smape(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """
+    对称平均绝对百分比误差 (Symmetric MAPE)
+    避免了MAPE在值接近零时的问题
+    """
+    mask = np.abs(y_true) + np.abs(y_pred) > 1e-8
+    if not np.any(mask):
+        return float("nan")
+    return float(np.mean(2 * np.abs(y_pred[mask] - y_true[mask]) / (np.abs(y_true[mask]) + np.abs(y_pred[mask]))) * 100.0)
+
+
+def safe_nrmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """
+    归一化均方根误差 (Normalized RMSE)
+    使用标准差归一化
+    """
+    rmse = math.sqrt(mean_squared_error(y_true.reshape(-1), y_pred.reshape(-1)))
+    std = np.std(y_true.reshape(-1))
+    if std < 1e-8:
+        return float("nan")
+    return float(rmse / std)
+
+
+def safe_msle(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    """
+    均方对数误差 (Mean Squared Log Error)
+    对小值预测更敏感
+    """
+    # 避免取对数时出现负数值
+    y_true_clipped = np.clip(y_true, 1e-8, None)
+    y_pred_clipped = np.clip(y_pred, 1e-8, None)
+    return float(mean_squared_error(np.log(y_true_clipped), np.log(y_pred_clipped)))
+
+
 def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, float]:
+    """
+    改进的评估指标函数，专门针对气体浓度预测优化
+    添加了SMAPE、NRMSE和MSLE等更适合气体浓度预测的指标
+    """
     return {
         "mse": float(mean_squared_error(y_true.reshape(-1), y_pred.reshape(-1))),
         "rmse": float(math.sqrt(mean_squared_error(y_true.reshape(-1), y_pred.reshape(-1)))),
         "mae": float(mean_absolute_error(y_true.reshape(-1), y_pred.reshape(-1))),
         "r2": float(r2_score(y_true, y_pred, multioutput="uniform_average")),
         "mape": safe_mape(y_true.reshape(-1), y_pred.reshape(-1)),
+        "smape": safe_smape(y_true.reshape(-1), y_pred.reshape(-1)),
+        "nrmse": safe_nrmse(y_true.reshape(-1), y_pred.reshape(-1)),
+        "msle": safe_msle(y_true.reshape(-1), y_pred.reshape(-1)),
     }
 
 
@@ -269,7 +459,10 @@ class CNNOnlyResidual(nn.Module):
         self.pool = AttentionPooling(conv_channels)
         self.skip = nn.Linear(input_dim * seq_len, output_dim)
         self.head = nn.Sequential(
-            nn.Linear(conv_channels, conv_channels),
+            nn.Linear(conv_channels, conv_channels * 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(conv_channels * 2, conv_channels),
             nn.GELU(),
             nn.Dropout(dropout),
             nn.Linear(conv_channels, output_dim),
@@ -291,7 +484,10 @@ class CNNLSTMAttentionResidual(nn.Module):
         self.pool = AttentionPooling(hidden_size)
         self.skip = nn.Linear(input_dim * seq_len, output_dim)
         self.head = nn.Sequential(
-            nn.Linear(hidden_size, hidden_size),
+            nn.Linear(hidden_size, hidden_size * 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_size * 2, hidden_size),
             nn.GELU(),
             nn.Dropout(dropout),
             nn.Linear(hidden_size, output_dim),
@@ -314,6 +510,9 @@ class CNNBiGRUAttentionResidual(nn.Module):
         self.pool = AttentionPooling(hidden_size * 2)
         self.skip = nn.Linear(input_dim * seq_len, output_dim)
         self.head = nn.Sequential(
+            nn.Linear(hidden_size * 2, hidden_size * 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
             nn.Linear(hidden_size * 2, hidden_size),
             nn.GELU(),
             nn.Dropout(dropout),
@@ -329,13 +528,369 @@ class CNNBiGRUAttentionResidual(nn.Module):
         return baseline_scaled + skip + delta
 
 
-def build_model(name: str, input_dim: int, seq_len: int, output_dim: int, conv_channels: int, hidden_size: int, dropout: float) -> nn.Module:
+class GasConcentrationSpecializedModel(nn.Module):
+    """
+    专门针对气体浓度预测优化的模型架构
+    """
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int, conv_channels: int = 64, hidden_size: int = 128, dropout: float = 0.2) -> None:
+        super().__init__()
+        # 针对气体浓度变量优化的特征提取器
+        self.extractor = nn.Sequential(
+            ConvFeatureExtractor(input_dim, conv_channels, dropout),
+            nn.LayerNorm([seq_len, conv_channels]),
+        )
+
+        # 双向 LSTM 用于捕捉长短期依赖
+        self.lstm = nn.LSTM(conv_channels, hidden_size, num_layers=2, batch_first=True,
+                          dropout=dropout, bidirectional=True)
+
+        # 多尺度注意力池化
+        self.attention1 = AttentionPooling(hidden_size * 2)
+        self.attention2 = nn.Sequential(
+            nn.Linear(hidden_size * 2, hidden_size),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_size, 1),
+        )
+
+        self.skip = nn.Linear(input_dim * seq_len, output_dim)
+
+        # 深层全连接层，专门针对气体浓度预测优化
+        # 正确计算输入维度：双向 LSTM 输出是 hidden_size*2，加上平均池化是 hidden_size*3
+        lstm_output_dim = hidden_size * 2
+        self.head = nn.Sequential(
+            nn.Linear(lstm_output_dim * 3, lstm_output_dim * 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.LayerNorm(lstm_output_dim * 2),
+            nn.Linear(lstm_output_dim * 2, lstm_output_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.LayerNorm(lstm_output_dim),
+            nn.Linear(lstm_output_dim, output_dim),
+        )
+
+        # 针对气体浓度变量的专门输出层
+        self.gas_output = nn.Sequential(
+            nn.Linear(output_dim, output_dim),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        # 特征提取
+        feat = self.extractor(x_seq)
+
+        # 序列建模
+        out, _ = self.lstm(feat)
+
+        # 多尺度注意力
+        attn1 = self.attention1(out)
+
+        # 第二个注意力机制
+        attn2 = torch.softmax(self.attention2(out).squeeze(-1), dim=1)
+        attn2 = torch.sum(out * attn2.unsqueeze(-1), dim=1)
+
+        # 合并注意力输出
+        combined_attn = torch.cat([attn1, attn2, torch.mean(out, dim=1)], dim=-1)
+
+        # 跳跃连接
+        skip = self.skip(x_seq.reshape(x_seq.shape[0], -1))
+
+        # 输出预测
+        delta = self.head(combined_attn)
+        prediction = baseline_scaled + skip + delta
+
+        # 专门针对气体浓度变量的处理
+        return self.gas_output(prediction)
+
+
+class SimpleLSTM(nn.Module):
+    """简单的LSTM模型，与老师算法中的LSTM模型架构一致"""
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int, hidden_size: int = 50, dropout: float = 0.2) -> None:
+        super().__init__()
+        self.lstm1 = nn.LSTM(input_dim, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.dropout1 = nn.Dropout(dropout)
+        self.lstm2 = nn.LSTM(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.dropout2 = nn.Dropout(dropout)
+        self.dense = nn.Linear(hidden_size, output_dim)
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        x, _ = self.lstm1(x_seq)
+        x = self.dropout1(x)
+        x, _ = self.lstm2(x)
+        x = self.dropout2(x)
+        x = self.dense(x[:, -1, :])  # 只取最后一个时间步的输出
+        return x
+
+
+class SimpleGRU(nn.Module):
+    """简单的GRU模型，与老师算法中的GRU模型架构一致"""
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int, hidden_size: int = 50, dropout: float = 0.2) -> None:
+        super().__init__()
+        self.gru1 = nn.GRU(input_dim, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.dropout1 = nn.Dropout(dropout)
+        self.gru2 = nn.GRU(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.dropout2 = nn.Dropout(dropout)
+        self.dense = nn.Linear(hidden_size, output_dim)
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        x, _ = self.gru1(x_seq)
+        x = self.dropout1(x)
+        x, _ = self.gru2(x)
+        x = self.dropout2(x)
+        x = self.dense(x[:, -1, :])  # 只取最后一个时间步的输出
+        return x
+
+
+class SimpleCNN(nn.Module):
+    """简单的CNN模型，与老师算法中的CNN模型架构一致"""
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int, conv_channels: int = 32, hidden_size: int = 100, dropout: float = 0.2) -> None:
+        super().__init__()
+        self.conv1 = nn.Conv1d(input_dim, conv_channels, kernel_size=1, padding='same')
+        self.maxpool1 = nn.MaxPool1d(kernel_size=1)
+        self.conv2 = nn.Conv1d(conv_channels, conv_channels, kernel_size=1, padding='same')
+        self.maxpool2 = nn.MaxPool1d(kernel_size=1)
+        self.flatten = nn.Flatten()
+        self.dense1 = nn.Linear(conv_channels * seq_len, hidden_size)
+        self.dropout = nn.Dropout(dropout)
+        self.dense2 = nn.Linear(hidden_size, output_dim)
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        x = x_seq.transpose(1, 2)
+        x = nn.functional.relu(self.conv1(x))
+        x = self.maxpool1(x)
+        x = nn.functional.relu(self.conv2(x))
+        x = self.maxpool2(x)
+        x = self.flatten(x)
+        x = nn.functional.relu(self.dense1(x))
+        x = self.dropout(x)
+        x = self.dense2(x)
+        return x
+
+
+class BPModel(nn.Module):
+    """简单的BP模型（前馈神经网络），与老师算法中的BP模型架构一致"""
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int, hidden_size: int = 50, dropout: float = 0.2) -> None:
+        super().__init__()
+        self.flatten = nn.Flatten()
+        self.dense1 = nn.Linear(input_dim * seq_len, hidden_size)
+        self.dropout1 = nn.Dropout(dropout)
+        self.dense2 = nn.Linear(hidden_size, hidden_size)
+        self.dropout2 = nn.Dropout(dropout)
+        self.dense3 = nn.Linear(hidden_size, output_dim)
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        x = self.flatten(x_seq)
+        x = nn.functional.relu(self.dense1(x))
+        x = self.dropout1(x)
+        x = nn.functional.relu(self.dense2(x))
+        x = self.dropout2(x)
+        x = self.dense3(x)
+        return x
+
+
+class CNNLSTMModel(nn.Module):
+    """CNN-LSTM模型，与老师算法中的CNN-LSTM模型架构一致"""
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int, conv_channels: int = 32, hidden_size: int = 50, dropout: float = 0.2) -> None:
+        super().__init__()
+        self.conv1 = nn.Conv1d(input_dim, conv_channels, kernel_size=1, padding='same')
+        self.maxpool1 = nn.MaxPool1d(kernel_size=1)
+        self.conv2 = nn.Conv1d(conv_channels, conv_channels, kernel_size=1, padding='same')
+        self.maxpool2 = nn.MaxPool1d(kernel_size=1)
+        self.lstm1 = nn.LSTM(conv_channels, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.dropout1 = nn.Dropout(dropout)
+        self.lstm2 = nn.LSTM(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.dropout2 = nn.Dropout(dropout)
+        self.dense = nn.Linear(hidden_size, output_dim)
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        x = x_seq.transpose(1, 2)
+        x = nn.functional.relu(self.conv1(x))
+        x = self.maxpool1(x)
+        x = nn.functional.relu(self.conv2(x))
+        x = self.maxpool2(x)
+        x = x.transpose(1, 2)  # 重新调整形状以符合 LSTM 输入要求
+        x, _ = self.lstm1(x)
+        x = self.dropout1(x)
+        x, _ = self.lstm2(x)
+        x = self.dropout2(x)
+        x = self.dense(x[:, -1, :])  # 只取最后一个时间步的输出
+        return x
+
+
+class TemporalBlock(nn.Module):
+    """TCN 的时序块 - 膨胀卷积 + 残差连接"""
+    def __init__(self, in_channels: int, out_channels: int, kernel_size: int,
+                 dilation: int, dropout: float = 0.2) -> None:
+        super().__init__()
+        self.conv1 = nn.Conv1d(in_channels, out_channels, kernel_size,
+                              dilation=dilation, padding='same')
+        self.norm1 = nn.BatchNorm1d(out_channels)
+        self.relu1 = nn.GELU()
+        self.dropout1 = nn.Dropout(dropout)
+
+        self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size,
+                              dilation=dilation, padding='same')
+        self.norm2 = nn.BatchNorm1d(out_channels)
+        self.relu2 = nn.GELU()
+        self.dropout2 = nn.Dropout(dropout)
+
+        self.downsample = nn.Conv1d(in_channels, out_channels, 1) if in_channels != out_channels else None
+        self.relu = nn.GELU()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out = self.conv1(x)
+        out = self.norm1(out)
+        out = self.relu1(out)
+        out = self.dropout1(out)
+
+        out = self.conv2(out)
+        out = self.norm2(out)
+        out = self.relu2(out)
+        out = self.dropout2(out)
+
+        if self.downsample is not None:
+            x = self.downsample(x)
+        return self.relu(out + x)
+
+
+class TCN(nn.Module):
+    """
+    Temporal Convolutional Network (TCN) 时序卷积网络
+    使用膨胀卷积捕捉长距离依赖，比RNN更高效并行
+    """
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int,
+                 num_channels: List[int] = [64, 64, 128, 128], kernel_size: int = 3,
+                 dropout: float = 0.2) -> None:
+        super().__init__()
+        self.input_dim = input_dim
+        self.seq_len = seq_len
+
+        # 构建 TCN 网络
+        layers = []
+        num_levels = len(num_channels)
+        for i in range(num_levels):
+            dilation_size = 2 ** i
+            in_channels = input_dim if i == 0 else num_channels[i-1]
+            out_channels = num_channels[i]
+            layers.append(TemporalBlock(in_channels, out_channels, kernel_size,
+                                       dilation_size, dropout))
+
+        self.tcn_layers = nn.Sequential(*layers)
+
+        # 全局池化 + 输出头
+        self.final_channels = num_channels[-1]
+        self.attention_pool = AttentionPooling(self.final_channels)
+        self.head = nn.Sequential(
+            nn.Linear(self.final_channels, self.final_channels // 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(self.final_channels // 2, output_dim),
+        )
+
+        # 跳跃连接
+        self.skip = nn.Linear(input_dim * seq_len, output_dim)
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        # x_seq shape: (batch, seq_len, input_dim)
+        x = x_seq.transpose(1, 2)  # -> (batch, input_dim, seq_len)
+        x = self.tcn_layers(x)
+        x = x.transpose(1, 2)  # -> (batch, seq_len, final_channels)
+
+        # 对序列维度进行注意力池化
+        x = self.attention_pool(x)
+        delta = self.head(x)
+        skip = self.skip(x_seq.reshape(x_seq.shape[0], -1))
+        return baseline_scaled + skip + delta
+
+
+class TCNCNNBiGRUAttention(nn.Module):
+    """
+    混合模型: TCN + CNN + BiGRU + Attention
+    结合 TCN 的并行优势和 BiGRU 的序列建模能力
+    """
+    def __init__(self, input_dim: int, seq_len: int, output_dim: int,
+                 conv_channels: int = 64, hidden_size: int = 128,
+                 dropout: float = 0.2) -> None:
+        super().__init__()
+
+        # TCN 特征提取
+        self.tcn = TCN(input_dim, seq_len, conv_channels,
+                      num_channels=[conv_channels, conv_channels],
+                      kernel_size=3, dropout=dropout)
+
+        # CNN 进一步提取局部特征
+        self.conv_extractor = ConvFeatureExtractor(conv_channels, conv_channels, dropout)
+
+        # BiGRU 序列建模
+        self.gru = nn.GRU(conv_channels, hidden_size, num_layers=2,
+                         batch_first=True, dropout=dropout, bidirectional=True)
+
+        # 注意力池化
+        self.pool = AttentionPooling(hidden_size * 2)
+
+        # 输出头
+        self.skip = nn.Linear(input_dim * seq_len, output_dim)
+        self.head = nn.Sequential(
+            nn.Linear(hidden_size * 2, hidden_size * 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_size * 2, hidden_size),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_size, output_dim),
+        )
+
+    def forward(self, x_seq: torch.Tensor, baseline_scaled: torch.Tensor) -> torch.Tensor:
+        batch_size = x_seq.shape[0]
+
+        # TCN 特征提取
+        x = x_seq  # (batch, seq_len, input_dim)
+        x = x.transpose(1, 2)  # (batch, input_dim, seq_len)
+        x = self.tcn.tcn_layers(x)  # (batch, conv_channels, seq_len)
+        x = x.transpose(1, 2)  # (batch, seq_len, conv_channels)
+
+        # CNN 进一步提取
+        feat = self.conv_extractor(x)
+
+        # BiGRU
+        out, _ = self.gru(feat)
+
+        # 注意力池化
+        ctx = self.pool(out)
+
+        # 输出
+        skip = self.skip(x_seq.reshape(batch_size, -1))
+        delta = self.head(ctx)
+        return baseline_scaled + skip + delta
+
+
+def build_model(name: str, input_dim: int, seq_len: int, output_dim: int, conv_channels: int = 32, hidden_size: int = 50, dropout: float = 0.2) -> nn.Module:
     if name == "cnn":
         return CNNOnlyResidual(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, conv_channels=conv_channels, dropout=dropout)
     if name == "cnn_lstm_attention":
         return CNNLSTMAttentionResidual(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, conv_channels=conv_channels, hidden_size=hidden_size, dropout=dropout)
     if name == "cnn_bigru_attention":
         return CNNBiGRUAttentionResidual(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, conv_channels=conv_channels, hidden_size=hidden_size, dropout=dropout)
+    if name == "gas_specialized":
+        return GasConcentrationSpecializedModel(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, conv_channels=conv_channels, hidden_size=hidden_size, dropout=dropout)
+    if name == "simple_lstm":
+        return SimpleLSTM(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, hidden_size=hidden_size, dropout=dropout)
+    if name == "simple_gru":
+        return SimpleGRU(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, hidden_size=hidden_size, dropout=dropout)
+    if name == "simple_cnn":
+        return SimpleCNN(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, conv_channels=conv_channels, hidden_size=100, dropout=dropout)
+    if name == "bp":
+        return BPModel(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, hidden_size=hidden_size, dropout=dropout)
+    if name == "cnn_lstm":
+        return CNNLSTMModel(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim, conv_channels=conv_channels, hidden_size=hidden_size, dropout=dropout)
+    if name == "tcn":
+        return TCN(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim,
+                  num_channels=[conv_channels, conv_channels*2, conv_channels*2],
+                  kernel_size=3, dropout=dropout)
+    if name == "tcn_bigru_attention":
+        return TCNCNNBiGRUAttention(input_dim=input_dim, seq_len=seq_len, output_dim=output_dim,
+                                  conv_channels=conv_channels, hidden_size=hidden_size, dropout=dropout)
     raise ValueError(name)
 
 
@@ -390,15 +945,24 @@ def train_one_config(
     set_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+    # 优化DataLoader以提高GPU利用率
+    # 使用num_workers进行并行数据加载，pin_memory加速数据传输到GPU
+    num_workers = 4 if torch.cuda.is_available() else 0
+    pin_memory = torch.cuda.is_available()
+
     train_loader = DataLoader(
         ForecastDataset(splits["x_fit"], splits["base_fit_scaled"], splits["y_fit_scaled"]),
         batch_size=batch_size,
         shuffle=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
     )
     val_loader = DataLoader(
         ForecastDataset(splits["x_val"], splits["base_val_scaled"], splits["y_val_scaled"]),
         batch_size=batch_size,
         shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
     )
 
     model = build_model(
@@ -411,38 +975,124 @@ def train_one_config(
         dropout=float(config["dropout"]),
     ).to(device)
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=float(config["lr"]), weight_decay=float(config["weight_decay"]))
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=6)
-    criterion = nn.SmoothL1Loss(beta=0.5)
+    # 优化训练策略
+    optimizer = torch.optim.AdamW(model.parameters(), lr=float(config["lr"]),
+                               weight_decay=float(config["weight_decay"]),
+                               eps=1e-8)
+
+    # 使用ReduceLROnPlateau学习率调度器，减小patience加快学习率调整
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer,
+                                                         factor=0.1,
+                                                         patience=15,
+                                                         mode='min',
+                                                         eps=0.0001,
+                                                         cooldown=0,
+                                                         min_lr=0.00001)
+
+    criterion = nn.SmoothL1Loss()
 
     best_state = None
     best_val = float("inf")
-    patience = 18
+    patience = 50  # 减小耐心值提高训练速度，验证损失不改善50个epoch即停止
     wait = 0
 
-    for _ in range(epochs):
+    # 模型保存路径
+    model_dir = out_dir / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    best_model_path = model_dir / f"{model_name}_best_model.pt"
+
+    # 混合精度训练
+    scaler = torch.amp.GradScaler('cuda') if torch.cuda.is_available() else None
+
+    for epoch in range(epochs):
         model.train()
+        epoch_losses = []
+
         for x_seq, baseline_scaled, y_scaled in train_loader:
             x_seq = x_seq.to(device)
             baseline_scaled = baseline_scaled.to(device)
             y_scaled = y_scaled.to(device)
-            optimizer.zero_grad()
-            pred = model(x_seq, baseline_scaled)
-            loss = criterion(pred, y_scaled)
-            loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-            optimizer.step()
 
+            optimizer.zero_grad()
+
+            if scaler is not None:
+                with torch.amp.autocast('cuda'):
+                    pred = model(x_seq, baseline_scaled)
+                    loss = criterion(pred, y_scaled)
+                scaler.scale(loss).backward()
+                # 检查梯度是否包含NaN/Inf，如果有就跳过这个batch
+                has_nan_inf = False
+                for p in model.parameters():
+                    if p.grad is not None and (torch.isnan(p.grad).any() or torch.isinf(p.grad).any()):
+                        has_nan_inf = True
+                        break
+                if not has_nan_inf:
+                    scaler.unscale_(optimizer)
+                    nn.utils.clip_grad_norm_(model.parameters(), max_norm=0.5)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    # 如果有NaN/Inf，跳过更新
+                    continue
+            else:
+                pred = model(x_seq, baseline_scaled)
+                loss = criterion(pred, y_scaled)
+                loss.backward()
+                # 检查梯度是否包含NaN/Inf，如果有就跳过这个batch
+                has_nan_inf = False
+                for p in model.parameters():
+                    if p.grad is not None and (torch.isnan(p.grad).any() or torch.isinf(p.grad).any()):
+                        has_nan_inf = True
+                        break
+                if not has_nan_inf:
+                    nn.utils.clip_grad_norm_(model.parameters(), max_norm=0.5)
+                    optimizer.step()
+                else:
+                    # 如果有NaN/Inf，跳过更新
+                    continue
+
+            if not (torch.isnan(loss) or torch.isinf(loss)):
+                epoch_losses.append(float(loss.item()))
+
+        # 如果整个epoch所有batch都产生了NaN，停止训练 - 这个配置不稳定
+        if len(epoch_losses) == 0:
+            print(f"Epoch {epoch+1}: 所有batch都产生NaN/Inf梯度，停止训练，该配置不稳定")
+            return float('inf'), {}
+
+        # 验证
         val_loss = evaluate_scaled(model, val_loader, criterion, device)
+
+        # 如果验证损失是NaN，停止 - 配置不稳定
+        if np.isnan(val_loss) or np.isinf(val_loss):
+            print(f"验证损失为NaN/Inf，停止训练，该配置不稳定")
+            return float('inf'), {}
+
+        # 学习率调度器
         scheduler.step(val_loss)
+
         if val_loss < best_val:
             best_val = val_loss
             best_state = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
             wait = 0
+            # 保存最佳模型
+            save_model(
+                model,
+                best_model_path,
+                model_name,
+                config,
+                splits["x_fit"].shape[-1],
+                splits["x_fit"].shape[1],
+                splits["y_fit"].shape[-1]
+            )
+            print(f"最佳模型已保存到: {best_model_path}")
         else:
             wait += 1
             if wait >= patience:
+                print(f"验证损失在 {patience} 个epoch内未改善，停止训练")
                 break
+
+        if (epoch + 1) % 20 == 0:
+            print(f"Epoch {epoch+1}/{epochs} - Train Loss: {np.mean(epoch_losses):.6f} - Val Loss: {val_loss:.6f}")
 
     if best_state is not None:
         model.load_state_dict(best_state)
@@ -462,6 +1112,12 @@ def train_one_config(
 
     pred_scaled = predict(model, splits["x_test"], splits["base_test_scaled"], batch_size, device)
     pred_raw = inverse_targets(pred_scaled, y_scaler)
+
+    # 检查预测结果是否包含NaN/Inf，如果有说明模型训练不稳定
+    if np.isnan(pred_raw).any() or np.isinf(pred_raw).any():
+        print("预测结果包含NaN/Inf，该配置不稳定")
+        return float('inf'), {}
+
     metrics = compute_metrics(splits["y_test"], pred_raw)
     result = {"metrics": metrics, "config": config, "pred_raw": pred_raw}
     return best_val, result
@@ -479,15 +1135,30 @@ def build_prediction_frame(meta_test: pd.DataFrame, target_cols: Sequence[str], 
 def per_target_metrics(y_true: np.ndarray, y_pred: np.ndarray, target_cols: Sequence[str], model_name: str) -> pd.DataFrame:
     rows = []
     for idx, col in enumerate(target_cols):
+        # 计算基本指标
+        mse = float(mean_squared_error(y_true[:, idx], y_pred[:, idx]))
+        rmse = float(math.sqrt(mse))
+        mae = float(mean_absolute_error(y_true[:, idx], y_pred[:, idx]))
+        r2 = float(r2_score(y_true[:, idx], y_pred[:, idx]))
+        mape = safe_mape(y_true[:, idx], y_pred[:, idx])
+
+        # 计算新增指标
+        smape = safe_smape(y_true[:, idx], y_pred[:, idx])
+        nrmse = safe_nrmse(y_true[:, idx], y_pred[:, idx])
+        msle = safe_msle(y_true[:, idx], y_pred[:, idx])
+
         rows.append(
             {
                 "algorithm": model_name,
                 "target": col,
-                "mse": float(mean_squared_error(y_true[:, idx], y_pred[:, idx])),
-                "rmse": float(math.sqrt(mean_squared_error(y_true[:, idx], y_pred[:, idx]))),
-                "mae": float(mean_absolute_error(y_true[:, idx], y_pred[:, idx])),
-                "r2": float(r2_score(y_true[:, idx], y_pred[:, idx])),
-                "mape": safe_mape(y_true[:, idx], y_pred[:, idx]),
+                "mse": mse,
+                "rmse": rmse,
+                "mae": mae,
+                "r2": r2,
+                "mape": mape,
+                "smape": smape,
+                "nrmse": nrmse,
+                "msle": msle,
             }
         )
     return pd.DataFrame(rows)
@@ -516,7 +1187,21 @@ def main() -> int:
     )
     splits = split_windowed(windowed, args.train_ratio, args.val_ratio_within_train)
 
-    x_scaler, y_scaler = fit_scalers(splits["x_fit"], splits["y_fit"])
+    # 根据选择的scaler方法映射参数
+    scaler_map = {
+        "standard": (False, False, False),
+        "robust": (True, False, False),
+        "power": (False, True, False),
+        "log_standard": (False, False, True),
+    }
+    use_robust, use_power_transform, use_log_transform = scaler_map[args.scaler]
+    x_scaler, y_scaler = fit_scalers(
+        splits["x_fit"], splits["y_fit"],
+        use_robust=use_robust,
+        use_power_transform=use_power_transform,
+        use_log_transform=use_log_transform
+    )
+    print(f"使用 {args.scaler} 预处理数据")
     splits["x_fit"] = transform_sequence(splits["x_fit"], x_scaler)
     splits["x_val"] = transform_sequence(splits["x_val"], x_scaler)
     splits["x_test"] = transform_sequence(splits["x_test"], x_scaler)
@@ -526,16 +1211,41 @@ def main() -> int:
     splits["y_fit_scaled"] = transform_target_like(splits["y_fit"], y_scaler)
     splits["y_val_scaled"] = transform_target_like(splits["y_val"], y_scaler)
 
-    # 使用超参数优化的结果作为搜索空间
+    # 使用超参数优化的结果作为搜索空间，只保留性能最佳的模型
+    # 学习率降低以提高GPU训练稳定性
     search_space = {
         "cnn": [
-            {"conv_channels": 128, "hidden_size": 128, "dropout": 0.20405363293872578, "lr": 0.0036132961727583885, "weight_decay": 0.0008808975614224908},
+            {"conv_channels": 128, "hidden_size": 128, "dropout": 0.20405363293872578, "lr": 0.0010, "weight_decay": 0.0008808975614224908},
         ],
         "cnn_lstm_attention": [
-            {"conv_channels": 96, "hidden_size": 256, "dropout": 0.10989547730377086, "lr": 0.0036215687701425855, "weight_decay": 1.2628054800609227e-05},
+            {"conv_channels": 96, "hidden_size": 256, "dropout": 0.10989547730377086, "lr": 0.0010, "weight_decay": 1.2628054800609227e-05},
         ],
         "cnn_bigru_attention": [
             {"conv_channels": 32, "hidden_size": 128, "dropout": 0.2583378288930537, "lr": 0.00042404992780476717, "weight_decay": 5.065117901452828e-05},
+        ],
+        "gas_specialized": [
+            {"conv_channels": 160, "hidden_size": 320, "dropout": 0.1105, "lr": 0.001007, "weight_decay": 0.000987},
+        ],
+        "simple_lstm": [
+            {"conv_channels": 32, "hidden_size": 50, "dropout": 0.2, "lr": 0.001, "weight_decay": 1e-5},
+        ],
+        "simple_gru": [
+            {"conv_channels": 32, "hidden_size": 50, "dropout": 0.2, "lr": 0.001, "weight_decay": 1e-5},
+        ],
+        "simple_cnn": [
+            {"conv_channels": 32, "hidden_size": 100, "dropout": 0.2, "lr": 0.001, "weight_decay": 1e-5},
+        ],
+        "bp": [
+            {"conv_channels": 32, "hidden_size": 50, "dropout": 0.2, "lr": 0.001, "weight_decay": 1e-5},
+        ],
+        "cnn_lstm": [
+            {"conv_channels": 32, "hidden_size": 50, "dropout": 0.2, "lr": 0.001, "weight_decay": 1e-5},
+        ],
+        "tcn": [
+            {"conv_channels": 64, "hidden_size": 128, "dropout": 0.15, "lr": 0.001, "weight_decay": 1e-4},
+        ],
+        "tcn_bigru_attention": [
+            {"conv_channels": 64, "hidden_size": 128, "dropout": 0.2, "lr": 0.0005, "weight_decay": 5e-5},
         ],
     }
 
@@ -543,7 +1253,14 @@ def main() -> int:
     per_target_frames: List[pd.DataFrame] = []
     best_configs: Dict[str, Dict[str, object]] = {}
 
-    for model_name, configs in search_space.items():
+    # 如果指定了模型类型，只训练该模型
+    if args.model:
+        if args.model not in search_space:
+            print(f"Error: Model '{args.model}' not recognized. Available models: {list(search_space.keys())}")
+            return 1
+
+        model_name = args.model
+        configs = search_space[model_name]
         best_val = float("inf")
         best_result = None
         best_config = None
@@ -558,12 +1275,15 @@ def main() -> int:
                 seed=args.seed + idx,
                 out_dir=out_dir
             )
-            if val_score < best_val:
+            if result and val_score < best_val:
                 best_val = val_score
                 best_result = result
                 best_config = config
 
-        assert best_result is not None and best_config is not None
+        # 如果所有配置都失败了
+        if best_result is None or best_config is None:
+            print(f"Error: 模型 {model_name} 所有配置训练都失败")
+            return 1
         metrics = best_result["metrics"]
         summary_rows.append(
             {
@@ -580,6 +1300,49 @@ def main() -> int:
         frame = build_prediction_frame(splits["meta_test"], target_cols, splits["y_test"], best_result["pred_raw"])
         frame.to_csv(out_dir / f"predictions_{model_name}.csv", index=False, encoding="utf-8-sig")
         best_configs[model_name] = {"config": best_config, "val_loss_scaled": best_val}
+    else:
+        # 训练所有模型
+        for model_name, configs in search_space.items():
+            best_val = float("inf")
+            best_result = None
+            best_config = None
+            for idx, config in enumerate(configs):
+                val_score, result = train_one_config(
+                    model_name=model_name,
+                    config=config,
+                    splits=splits,
+                    y_scaler=y_scaler,
+                    batch_size=args.batch_size,
+                    epochs=args.epochs,
+                    seed=args.seed + idx,
+                    out_dir=out_dir
+                )
+                if result and val_score < best_val:
+                    best_val = val_score
+                    best_result = result
+                    best_config = config
+
+            # 如果所有配置都失败了，跳过这个模型
+            if best_result is None or best_config is None:
+                print(f"跳过模型 {model_name}: 所有配置训练都失败")
+                continue
+
+            metrics = best_result["metrics"]
+            summary_rows.append(
+                {
+                    "algorithm": model_name,
+                    "mse": metrics["mse"],
+                    "rmse": metrics["rmse"],
+                    "mae": metrics["mae"],
+                    "r2": metrics["r2"],
+                    "mape": metrics["mape"],
+                    "val_loss_scaled": best_val,
+                }
+            )
+            per_target_frames.append(per_target_metrics(splits["y_test"], best_result["pred_raw"], target_cols, model_name))
+            frame = build_prediction_frame(splits["meta_test"], target_cols, splits["y_test"], best_result["pred_raw"])
+            frame.to_csv(out_dir / f"predictions_{model_name}.csv", index=False, encoding="utf-8-sig")
+            best_configs[model_name] = {"config": best_config, "val_loss_scaled": best_val}
 
     summary = pd.DataFrame(summary_rows).sort_values("rmse").reset_index(drop=True)
     summary.to_csv(out_dir / "metrics_summary.csv", index=False, encoding="utf-8-sig")
@@ -597,6 +1360,7 @@ def main() -> int:
         "forecast_horizon": args.forecast_horizon,
         "train_ratio": args.train_ratio,
         "val_ratio_within_train": args.val_ratio_within_train,
+        "scaler_method": args.scaler,
         "best_configs": best_configs,
         "n_rows_after_clean": int(len(df)),
         "n_windows": int(len(windowed.x_seq)),

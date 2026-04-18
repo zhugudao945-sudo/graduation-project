@@ -47,9 +47,10 @@ from train_proposal_optimized_models import (
 class OptunaHyperparameterOptimizer:
     """使用 Optuna 进行超参数优化"""
 
-    def __init__(self, data_path, seed=42):
+    def __init__(self, data_path, seed=42, scaler_method="robust"):
         self.data_path = data_path
         self.seed = seed
+        self.scaler_method = scaler_method
         self.set_seed()
 
         # 加载和准备数据
@@ -106,9 +107,20 @@ class OptunaHyperparameterOptimizer:
         # 划分训练、验证和测试集
         self.splits = split_windowed(self.windowed, 0.8, 0.1)
 
+        # 根据选择的scaler方法映射参数
+        scaler_map = {
+            "standard": (False, False, False),
+            "robust": (True, False, False),
+            "power": (False, True, False),
+            "log_standard": (False, False, True),
+        }
+        use_robust, use_power_transform, use_log_transform = scaler_map[self.scaler_method]
         # 标准化
         self.x_scaler, self.y_scaler = fit_scalers(
-            self.splits["x_fit"], self.splits["y_fit"]
+            self.splits["x_fit"], self.splits["y_fit"],
+            use_robust=use_robust,
+            use_power_transform=use_power_transform,
+            use_log_transform=use_log_transform
         )
 
         self.splits["x_fit"] = transform_sequence(self.splits["x_fit"], self.x_scaler)
@@ -145,7 +157,45 @@ class OptunaHyperparameterOptimizer:
         # 建议超参数
         config = self.suggest_hyperparameters(trial, model_name)
 
+        # 如果是gas_specialized且搜索了scaler_method，需要重新拟合scaler
+        if model_name == "gas_specialized" and "scaler_method" in config:
+            scaler_map = {
+                "standard": (False, False, False),
+                "robust": (True, False, False),
+                "power": (False, True, False),
+                "log_standard": (False, False, True),
+            }
+            use_robust, use_power_transform, use_log_transform = scaler_map[config["scaler_method"]]
+            # 重新拟合scaler使用当前trial建议的预处理方法
+            self.x_scaler, self.y_scaler = fit_scalers(
+                self.splits["x_fit"], self.splits["y_fit"],
+                use_robust=use_robust,
+                use_power_transform=use_power_transform,
+                use_log_transform=use_log_transform
+            )
+            # 重新转换所有数据
+            self.splits["x_fit"] = transform_sequence(self.splits["x_fit_original"], self.x_scaler)
+            self.splits["x_val"] = transform_sequence(self.splits["x_val_original"], self.x_scaler)
+            self.splits["x_test"] = transform_sequence(self.splits["x_test_original"], self.x_scaler)
+            self.splits["base_fit_scaled"] = transform_target_like(self.splits["base_fit"], self.y_scaler)
+            self.splits["base_val_scaled"] = transform_target_like(self.splits["base_val"], self.y_scaler)
+            self.splits["base_test_scaled"] = transform_target_like(self.splits["base_test"], self.y_scaler)
+            self.splits["y_fit_scaled"] = transform_target_like(self.splits["y_fit"], self.y_scaler)
+            self.splits["y_val_scaled"] = transform_target_like(self.splits["y_val"], self.y_scaler)
+
+        # 保存原始未缩放的数据副本用于scaler搜索
+        if not hasattr(self, 'splits_original_saved'):
+            self.splits["x_fit_original"] = self.splits["x_fit"].copy()
+            self.splits["x_val_original"] = self.splits["x_val"].copy()
+            self.splits["x_test_original"] = self.splits["x_test"].copy()
+            self.splits_original_saved = True
+
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+        # 优化DataLoader以提高GPU利用率
+        # 使用num_workers进行并行数据加载，pin_memory加速数据传输到GPU
+        num_workers = 4 if torch.cuda.is_available() else 0
+        pin_memory = torch.cuda.is_available()
 
         # 创建数据加载器
         train_loader = DataLoader(
@@ -156,6 +206,8 @@ class OptunaHyperparameterOptimizer:
             ),
             batch_size=config["batch_size"],
             shuffle=True,
+            num_workers=num_workers,
+            pin_memory=pin_memory,
         )
 
         val_loader = DataLoader(
@@ -166,6 +218,8 @@ class OptunaHyperparameterOptimizer:
             ),
             batch_size=config["batch_size"],
             shuffle=False,
+            num_workers=num_workers,
+            pin_memory=pin_memory,
         )
 
         # 构建模型
@@ -251,6 +305,26 @@ class OptunaHyperparameterOptimizer:
         elif model_name == "cnn_bigru_attention":
             config["conv_channels"] = trial.suggest_categorical("conv_channels", [32, 64, 96, 128])
             config["hidden_size"] = trial.suggest_categorical("hidden_size", [64, 128, 160, 256])
+        elif model_name == "gas_specialized":
+            config["conv_channels"] = trial.suggest_categorical("conv_channels", [64, 96, 128, 160])
+            config["hidden_size"] = trial.suggest_categorical("hidden_size", [128, 160, 256, 320])
+            # 对气体专用模型，同时搜索最优预处理方法
+            config["scaler_method"] = trial.suggest_categorical("scaler_method", ["standard", "robust", "power", "log_standard"])
+        elif model_name == "simple_lstm":
+            config["conv_channels"] = trial.suggest_categorical("conv_channels", [32, 64])
+            config["hidden_size"] = trial.suggest_categorical("hidden_size", [32, 50, 64])
+        elif model_name == "simple_gru":
+            config["conv_channels"] = trial.suggest_categorical("conv_channels", [32, 64])
+            config["hidden_size"] = trial.suggest_categorical("hidden_size", [32, 50, 64])
+        elif model_name == "simple_cnn":
+            config["conv_channels"] = trial.suggest_categorical("conv_channels", [32, 64])
+            config["hidden_size"] = trial.suggest_categorical("hidden_size", [64, 100, 128])
+        elif model_name == "bp":
+            config["conv_channels"] = trial.suggest_categorical("conv_channels", [32, 64])
+            config["hidden_size"] = trial.suggest_categorical("hidden_size", [32, 50, 64])
+        elif model_name == "cnn_lstm":
+            config["conv_channels"] = trial.suggest_categorical("conv_channels", [32, 64])
+            config["hidden_size"] = trial.suggest_categorical("hidden_size", [32, 50, 64])
         else:
             raise ValueError(f"Unknown model name: {model_name}")
 
@@ -475,11 +549,13 @@ def main():
     parser.add_argument("--timeout", type=int, default=None, help="优化超时时间（秒）")
     parser.add_argument("--seed", type=int, default=42, help="随机种子")
     parser.add_argument("--output-dir", default="hyperparameter_optimization", help="输出目录")
+    parser.add_argument("--scaler", default="standard", choices=["standard", "robust", "power", "log_standard"],
+                        help="Scaler method: standard (StandardScaler), robust (RobustScaler), power (PowerTransformer), log_standard (log transform + StandardScaler)")
 
     args = parser.parse_args()
 
     # 初始化优化器
-    optimizer = OptunaHyperparameterOptimizer(args.data, args.seed)
+    optimizer = OptunaHyperparameterOptimizer(args.data, args.seed, args.scaler)
 
     # 执行优化
     study = optimizer.optimize(args.model, args.n_trials, args.timeout)
