@@ -1,0 +1,63 @@
+{
+  "data_file": "D:\\毕设\\数据.csv",
+  "time_col": null,
+  "feature_cols": [
+    "时间",
+    "温度测点1",
+    "温度测点2",
+    "温度测点3",
+    "温度测点4",
+    "温度测点5",
+    "温度测点6",
+    "温度测点7",
+    "温度测点8",
+    "温度测点9",
+    "1-CO",
+    "2-CO",
+    "3-CO",
+    "4-CO",
+    "1-C2H4",
+    "2-C2H4"
+  ],
+  "target_cols": [
+    "时间",
+    "温度测点1",
+    "温度测点2",
+    "温度测点3",
+    "温度测点4",
+    "温度测点5",
+    "温度测点6",
+    "温度测点7",
+    "温度测点8",
+    "温度测点9",
+    "1-CO",
+    "2-CO",
+    "3-CO",
+    "4-CO",
+    "1-C2H4",
+    "2-C2H4"
+  ],
+  "engineered_feature_count": 164,
+  "history_steps_before_t": 10,
+  "input_steps_total": 11,
+  "forecast_horizon": 1,
+  "train_ratio": 0.8,
+  "val_ratio_within_train": 0.1,
+  "best_configs": {
+    "gas_specialized": {
+      "config": {
+        "conv_channels": 160,
+        "hidden_size": 320,
+        "dropout": 0.1105,
+        "lr": 0.001007,
+        "weight_decay": 0.000987
+      },
+      "val_loss_scaled": 0.24141830702622732
+    }
+  },
+  "n_rows_after_clean": 4320,
+  "n_windows": 4309,
+  "n_fit": 3103,
+  "n_val": 344,
+  "n_test": 862
+}

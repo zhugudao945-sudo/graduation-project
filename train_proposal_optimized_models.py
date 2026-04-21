@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,8 +29,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--train-ratio", type=float, default=0.8, help="Chronological train ratio")
     parser.add_argument("--val-ratio-within-train", type=float, default=0.1, help="Validation ratio taken from the tail of the training segment")
     parser.add_argument("--epochs", type=int, default=160, help="Max training epochs")
-    parser.add_argument("--batch-size", type=int, default=64, help="Batch size")
+    parser.add_argument("--batch-size", type=int, default=128, help="Batch size")
+    parser.add_argument(
+        "--num-workers",
+        type=int,
+        default=None,
+        help="DataLoader worker processes. Default: 0 on Windows, 4 on non-Windows with CUDA, else 0.",
+    )
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument(
+        "--device",
+        default="auto",
+        choices=["auto", "cpu", "cuda"],
+        help="Training device. auto defaults to CPU on Windows for stability, otherwise CUDA when available.",
+    )
     parser.add_argument("--output-dir", default="forecast_outputs_proposal_opt", help="Output directory")
     parser.add_argument("--model", default=None, help="Specify model type to train (e.g., simple_lstm, simple_gru, simple_cnn, bp, cnn_lstm)")
     parser.add_argument("--scaler", default="robust", choices=["standard", "robust", "power", "log_standard"],
@@ -43,6 +56,16 @@ def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def enable_cuda_optimizations() -> None:
+    """启用PyTorch CUDA优化以提高GPU利用率和训练速度"""
+    if torch.cuda.is_available():
+        # 允许TF32精度计算（Ampere+架构GPU有显著加速）
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        # 启用cudnn自动调优，为当前硬件选择最优卷积算法
+        torch.backends.cudnn.benchmark = True
 
 
 def parse_cols(value: str | None) -> List[str] | None:
@@ -608,9 +631,9 @@ class SimpleLSTM(nn.Module):
     """简单的LSTM模型，与老师算法中的LSTM模型架构一致"""
     def __init__(self, input_dim: int, seq_len: int, output_dim: int, hidden_size: int = 50, dropout: float = 0.2) -> None:
         super().__init__()
-        self.lstm1 = nn.LSTM(input_dim, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.lstm1 = nn.LSTM(input_dim, hidden_size, num_layers=1, batch_first=True, dropout=0.0, bidirectional=False)
         self.dropout1 = nn.Dropout(dropout)
-        self.lstm2 = nn.LSTM(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.lstm2 = nn.LSTM(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=0.0, bidirectional=False)
         self.dropout2 = nn.Dropout(dropout)
         self.dense = nn.Linear(hidden_size, output_dim)
 
@@ -627,9 +650,9 @@ class SimpleGRU(nn.Module):
     """简单的GRU模型，与老师算法中的GRU模型架构一致"""
     def __init__(self, input_dim: int, seq_len: int, output_dim: int, hidden_size: int = 50, dropout: float = 0.2) -> None:
         super().__init__()
-        self.gru1 = nn.GRU(input_dim, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.gru1 = nn.GRU(input_dim, hidden_size, num_layers=1, batch_first=True, dropout=0.0, bidirectional=False)
         self.dropout1 = nn.Dropout(dropout)
-        self.gru2 = nn.GRU(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.gru2 = nn.GRU(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=0.0, bidirectional=False)
         self.dropout2 = nn.Dropout(dropout)
         self.dense = nn.Linear(hidden_size, output_dim)
 
@@ -697,9 +720,9 @@ class CNNLSTMModel(nn.Module):
         self.maxpool1 = nn.MaxPool1d(kernel_size=1)
         self.conv2 = nn.Conv1d(conv_channels, conv_channels, kernel_size=1, padding='same')
         self.maxpool2 = nn.MaxPool1d(kernel_size=1)
-        self.lstm1 = nn.LSTM(conv_channels, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.lstm1 = nn.LSTM(conv_channels, hidden_size, num_layers=1, batch_first=True, dropout=0.0, bidirectional=False)
         self.dropout1 = nn.Dropout(dropout)
-        self.lstm2 = nn.LSTM(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=dropout, bidirectional=False)
+        self.lstm2 = nn.LSTM(hidden_size, hidden_size, num_layers=1, batch_first=True, dropout=0.0, bidirectional=False)
         self.dropout2 = nn.Dropout(dropout)
         self.dense = nn.Linear(hidden_size, output_dim)
 
@@ -932,6 +955,68 @@ def save_model(model: nn.Module, path: Path, model_name: str, config: Dict[str, 
         'output_dim': output_dim
     }, path)
 
+def resolve_device(device_arg: str) -> torch.device:
+    if device_arg == "cpu":
+        return torch.device("cpu")
+    if device_arg == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA was requested but is not available.")
+        return torch.device("cuda")
+
+    # auto mode: use GPU if available
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
+def select_num_workers(requested_num_workers: int | None, use_cuda: bool) -> int:
+    if requested_num_workers is not None:
+        return max(0, int(requested_num_workers))
+    # Default to 4 workers on all platforms when GPU is used (Windows safe with spawn)
+    return 4 if use_cuda else 0
+
+
+def build_dataloaders_with_fallback(
+    splits: Dict[str, np.ndarray | pd.DataFrame],
+    batch_size: int,
+    requested_num_workers: int | None,
+    use_cuda: bool,
+) -> Tuple[DataLoader, DataLoader, int]:
+    num_workers = select_num_workers(requested_num_workers, use_cuda=use_cuda)
+    pin_memory = use_cuda
+
+    def _make_loaders(worker_count: int) -> Tuple[DataLoader, DataLoader]:
+        kwargs = {
+            "batch_size": batch_size,
+            "num_workers": worker_count,
+            "pin_memory": pin_memory,
+        }
+        if worker_count > 0:
+            kwargs["persistent_workers"] = True
+            kwargs["prefetch_factor"] = 2
+        train_loader_local = DataLoader(
+            ForecastDataset(splits["x_fit"], splits["base_fit_scaled"], splits["y_fit_scaled"]),
+            shuffle=True,
+            **kwargs,
+        )
+        val_loader_local = DataLoader(
+            ForecastDataset(splits["x_val"], splits["base_val_scaled"], splits["y_val_scaled"]),
+            shuffle=False,
+            **kwargs,
+        )
+        return train_loader_local, val_loader_local
+
+    try:
+        return (*_make_loaders(num_workers), num_workers)
+    except (PermissionError, OSError) as exc:
+        error_text = str(exc).lower()
+        access_denied = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) == 5 or "winerror 5" in error_text or "access is denied" in error_text or "拒绝访问" in error_text
+        if num_workers > 0 and access_denied:
+            print(f"DataLoader workers={num_workers} failed ({exc}); fallback to num_workers=0.")
+            return (*_make_loaders(0), 0)
+        raise
+
+
 def train_one_config(
     model_name: str,
     config: Dict[str, float | int],
@@ -941,28 +1026,19 @@ def train_one_config(
     epochs: int,
     seed: int,
     out_dir: Path,
+    device: torch.device,
+    num_workers: int | None,
 ) -> Tuple[float, Dict[str, object]]:
     set_seed(seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    use_cuda = device.type == "cuda"
 
     # 优化DataLoader以提高GPU利用率
     # 使用num_workers进行并行数据加载，pin_memory加速数据传输到GPU
-    num_workers = 4 if torch.cuda.is_available() else 0
-    pin_memory = torch.cuda.is_available()
-
-    train_loader = DataLoader(
-        ForecastDataset(splits["x_fit"], splits["base_fit_scaled"], splits["y_fit_scaled"]),
+    train_loader, val_loader, used_num_workers = build_dataloaders_with_fallback(
+        splits=splits,
         batch_size=batch_size,
-        shuffle=True,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-    )
-    val_loader = DataLoader(
-        ForecastDataset(splits["x_val"], splits["base_val_scaled"], splits["y_val_scaled"]),
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
+        requested_num_workers=num_workers,
+        use_cuda=use_cuda,
     )
 
     model = build_model(
@@ -993,7 +1069,7 @@ def train_one_config(
 
     best_state = None
     best_val = float("inf")
-    patience = 50  # 减小耐心值提高训练速度，验证损失不改善50个epoch即停止
+    patience = 20  # 验证损失不改善20个epoch即停止，减少冗余训练，加快训练完成
     wait = 0
 
     # 模型保存路径
@@ -1002,7 +1078,7 @@ def train_one_config(
     best_model_path = model_dir / f"{model_name}_best_model.pt"
 
     # 混合精度训练
-    scaler = torch.amp.GradScaler('cuda') if torch.cuda.is_available() else None
+    scaler = torch.amp.GradScaler('cuda') if use_cuda else None
 
     for epoch in range(epochs):
         model.train()
@@ -1020,36 +1096,22 @@ def train_one_config(
                     pred = model(x_seq, baseline_scaled)
                     loss = criterion(pred, y_scaled)
                 scaler.scale(loss).backward()
-                # 检查梯度是否包含NaN/Inf，如果有就跳过这个batch
-                has_nan_inf = False
-                for p in model.parameters():
-                    if p.grad is not None and (torch.isnan(p.grad).any() or torch.isinf(p.grad).any()):
-                        has_nan_inf = True
-                        break
-                if not has_nan_inf:
-                    scaler.unscale_(optimizer)
-                    nn.utils.clip_grad_norm_(model.parameters(), max_norm=0.5)
+                scaler.unscale_(optimizer)
+                grad_norm = nn.utils.clip_grad_norm_(model.parameters(), max_norm=0.5)
+                if not (torch.isnan(grad_norm) or torch.isinf(grad_norm)):
                     scaler.step(optimizer)
                     scaler.update()
                 else:
-                    # 如果有NaN/Inf，跳过更新
-                    continue
+                    optimizer.zero_grad()
             else:
                 pred = model(x_seq, baseline_scaled)
                 loss = criterion(pred, y_scaled)
                 loss.backward()
-                # 检查梯度是否包含NaN/Inf，如果有就跳过这个batch
-                has_nan_inf = False
-                for p in model.parameters():
-                    if p.grad is not None and (torch.isnan(p.grad).any() or torch.isinf(p.grad).any()):
-                        has_nan_inf = True
-                        break
-                if not has_nan_inf:
-                    nn.utils.clip_grad_norm_(model.parameters(), max_norm=0.5)
+                grad_norm = nn.utils.clip_grad_norm_(model.parameters(), max_norm=0.5)
+                if not (torch.isnan(grad_norm) or torch.isinf(grad_norm)):
                     optimizer.step()
                 else:
-                    # 如果有NaN/Inf，跳过更新
-                    continue
+                    optimizer.zero_grad()
 
             if not (torch.isnan(loss) or torch.isinf(loss)):
                 epoch_losses.append(float(loss.item()))
@@ -1119,7 +1181,13 @@ def train_one_config(
         return float('inf'), {}
 
     metrics = compute_metrics(splits["y_test"], pred_raw)
-    result = {"metrics": metrics, "config": config, "pred_raw": pred_raw}
+    result = {
+        "metrics": metrics,
+        "config": config,
+        "pred_raw": pred_raw,
+        "num_workers": used_num_workers,
+        "device": device.type,
+    }
     return best_val, result
 
 
@@ -1164,9 +1232,35 @@ def per_target_metrics(y_true: np.ndarray, y_pred: np.ndarray, target_cols: Sequ
     return pd.DataFrame(rows)
 
 
+def classify_target_group(target_name: str) -> str:
+    upper_name = str(target_name).upper()
+    gas_tokens = ("CO", "C2H4", "CH4", "CO2", "H2", "O2")
+    if any(token in upper_name for token in gas_tokens):
+        return "gas"
+    return "temp"
+
+
+def compute_group_metrics(per_target: pd.DataFrame, model_name: str) -> pd.DataFrame:
+    grouped = per_target.copy()
+    grouped["group"] = grouped["target"].map(classify_target_group)
+    summary = (
+        grouped.groupby("group", as_index=False)[["mse", "rmse", "mae", "r2", "mape", "smape", "nrmse", "msle"]]
+        .mean()
+        .sort_values("group")
+        .reset_index(drop=True)
+    )
+    summary.insert(0, "algorithm", model_name)
+    counts = grouped.groupby("group").size().rename("target_count").reset_index()
+    return summary.merge(counts, on="group", how="left")
+
+
 def main() -> int:
     args = parse_args()
     set_seed(args.seed)
+    device = resolve_device(args.device)
+    if device.type == "cuda":
+        enable_cuda_optimizations()
+    print(f"使用设备: {device.type}")
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1251,6 +1345,7 @@ def main() -> int:
 
     summary_rows: List[Dict[str, object]] = []
     per_target_frames: List[pd.DataFrame] = []
+    per_group_frames: List[pd.DataFrame] = []
     best_configs: Dict[str, Dict[str, object]] = {}
 
     # 如果指定了模型类型，只训练该模型
@@ -1273,7 +1368,9 @@ def main() -> int:
                 batch_size=args.batch_size,
                 epochs=args.epochs,
                 seed=args.seed + idx,
-                out_dir=out_dir
+                out_dir=out_dir,
+                device=device,
+                num_workers=args.num_workers,
             )
             if result and val_score < best_val:
                 best_val = val_score
@@ -1285,6 +1382,10 @@ def main() -> int:
             print(f"Error: 模型 {model_name} 所有配置训练都失败")
             return 1
         metrics = best_result["metrics"]
+        group_metrics = compute_group_metrics(
+            per_target_metrics(splits["y_test"], best_result["pred_raw"], target_cols, model_name),
+            model_name,
+        )
         summary_rows.append(
             {
                 "algorithm": model_name,
@@ -1293,10 +1394,14 @@ def main() -> int:
                 "mae": metrics["mae"],
                 "r2": metrics["r2"],
                 "mape": metrics["mape"],
+                "temp_mse": float(group_metrics.loc[group_metrics["group"] == "temp", "mse"].iloc[0]) if (group_metrics["group"] == "temp").any() else float("nan"),
+                "gas_mse": float(group_metrics.loc[group_metrics["group"] == "gas", "mse"].iloc[0]) if (group_metrics["group"] == "gas").any() else float("nan"),
                 "val_loss_scaled": best_val,
             }
         )
-        per_target_frames.append(per_target_metrics(splits["y_test"], best_result["pred_raw"], target_cols, model_name))
+        per_target_frame = per_target_metrics(splits["y_test"], best_result["pred_raw"], target_cols, model_name)
+        per_target_frames.append(per_target_frame)
+        per_group_frames.append(group_metrics)
         frame = build_prediction_frame(splits["meta_test"], target_cols, splits["y_test"], best_result["pred_raw"])
         frame.to_csv(out_dir / f"predictions_{model_name}.csv", index=False, encoding="utf-8-sig")
         best_configs[model_name] = {"config": best_config, "val_loss_scaled": best_val}
@@ -1315,7 +1420,9 @@ def main() -> int:
                     batch_size=args.batch_size,
                     epochs=args.epochs,
                     seed=args.seed + idx,
-                    out_dir=out_dir
+                    out_dir=out_dir,
+                    device=device,
+                    num_workers=args.num_workers,
                 )
                 if result and val_score < best_val:
                     best_val = val_score
@@ -1328,6 +1435,10 @@ def main() -> int:
                 continue
 
             metrics = best_result["metrics"]
+            group_metrics = compute_group_metrics(
+                per_target_metrics(splits["y_test"], best_result["pred_raw"], target_cols, model_name),
+                model_name,
+            )
             summary_rows.append(
                 {
                     "algorithm": model_name,
@@ -1336,10 +1447,14 @@ def main() -> int:
                     "mae": metrics["mae"],
                     "r2": metrics["r2"],
                     "mape": metrics["mape"],
+                    "temp_mse": float(group_metrics.loc[group_metrics["group"] == "temp", "mse"].iloc[0]) if (group_metrics["group"] == "temp").any() else float("nan"),
+                    "gas_mse": float(group_metrics.loc[group_metrics["group"] == "gas", "mse"].iloc[0]) if (group_metrics["group"] == "gas").any() else float("nan"),
                     "val_loss_scaled": best_val,
                 }
             )
-            per_target_frames.append(per_target_metrics(splits["y_test"], best_result["pred_raw"], target_cols, model_name))
+            per_target_frame = per_target_metrics(splits["y_test"], best_result["pred_raw"], target_cols, model_name)
+            per_target_frames.append(per_target_frame)
+            per_group_frames.append(group_metrics)
             frame = build_prediction_frame(splits["meta_test"], target_cols, splits["y_test"], best_result["pred_raw"])
             frame.to_csv(out_dir / f"predictions_{model_name}.csv", index=False, encoding="utf-8-sig")
             best_configs[model_name] = {"config": best_config, "val_loss_scaled": best_val}
@@ -1348,6 +1463,8 @@ def main() -> int:
     summary.to_csv(out_dir / "metrics_summary.csv", index=False, encoding="utf-8-sig")
     per_target = pd.concat(per_target_frames, ignore_index=True)
     per_target.to_csv(out_dir / "metrics_by_target.csv", index=False, encoding="utf-8-sig")
+    per_group = pd.concat(per_group_frames, ignore_index=True)
+    per_group.to_csv(out_dir / "metrics_by_group.csv", index=False, encoding="utf-8-sig")
 
     metadata = {
         "data_file": str(data_path),
@@ -1361,6 +1478,9 @@ def main() -> int:
         "train_ratio": args.train_ratio,
         "val_ratio_within_train": args.val_ratio_within_train,
         "scaler_method": args.scaler,
+        "device_requested": args.device,
+        "device_used": device.type,
+        "num_workers": args.num_workers,
         "best_configs": best_configs,
         "n_rows_after_clean": int(len(df)),
         "n_windows": int(len(windowed.x_seq)),

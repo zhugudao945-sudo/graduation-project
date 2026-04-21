@@ -15,17 +15,17 @@ data = pd.read_csv('数据.csv', encoding='gbk')
 # 模型相关配置
 MODEL_CONFIGS = {
     "cnn": {
-        "path": "forecast_outputs_proposal_opt/models/cnn.pt",
+        "path": "forecast_outputs_final/models/cnn.pt",
         "name": "CNN 卷积神经网络",
         "window_size": None
     },
     "cnn_bigru_attention": {
-        "path": "forecast_outputs_proposal_opt/models/cnn_bigru_attention.pt",
+        "path": "forecast_outputs_final/models/cnn_bigru_attention.pt",
         "name": "CNN + BiGRU + Attention",
         "window_size": None
     },
     "cnn_lstm_attention": {
-        "path": "forecast_outputs_proposal_opt/models/cnn_lstm_attention.pt",
+        "path": "forecast_outputs_final/models/cnn_lstm_attention.pt",
         "name": "CNN + LSTM + Attention",
         "window_size": None
     },
@@ -53,13 +53,78 @@ def load_optimal_model_configs():
 
 # 特征工程函数（与训练脚本保持一致）
 def build_engineered_features(df: pd.DataFrame, feature_cols: List[str]) -> pd.DataFrame:
+    """
+    简化的特征工程函数，专门针对过拟合问题优化
+    只保留最有效的特征，减少特征数量，提高模型泛化能力
+    """
     base = df.loc[:, feature_cols].copy()
+
+    # 基础特征（原始值）
+    features = [base]
+
+    # 1. 差分特征（捕捉趋势）
     diff1 = base.diff().fillna(0.0).add_prefix("diff1__")
-    roll_mean3 = base.rolling(window=3, min_periods=1).mean().add_prefix("mean3__")
-    roll_std3 = base.rolling(window=3, min_periods=1).std().fillna(0.0).add_prefix("std3__")
-    ema3 = base.ewm(span=3, adjust=False).mean().add_prefix("ema3__")
-    smooth = base.rolling(window=3, min_periods=1).median().add_prefix("median3__")
-    engineered = pd.concat([base, diff1, roll_mean3, roll_std3, ema3, smooth], axis=1)
+    features.append(diff1)
+
+    # 2. 滚动统计特征（捕捉局部趋势和波动）
+    # 针对不同变量使用不同窗口大小，但限制特征数量
+    gas_vars = [col for col in feature_cols if 'CO' in col or 'C2H4' in col]
+    temp_vars = [col for col in feature_cols if '温度测点' in col]
+
+    # 气体浓度变量使用适中窗口
+    for col in gas_vars:
+        # 移动平均
+        mean3_col = base[col].rolling(window=3, min_periods=1).mean().rename(f"mean3__{col}")
+        mean7_col = base[col].rolling(window=7, min_periods=1).mean().rename(f"mean7__{col}")
+        features.extend([mean3_col, mean7_col])
+        # 移动标准差
+        std5_col = base[col].rolling(window=5, min_periods=1).std().fillna(0.0).rename(f"std5__{col}")
+        features.append(std5_col)
+
+    # 温度变量使用较小窗口
+    for col in temp_vars:
+        # 移动平均
+        mean3_col = base[col].rolling(window=3, min_periods=1).mean().rename(f"mean3__{col}")
+        features.append(mean3_col)
+        # 移动标准差
+        std3_col = base[col].rolling(window=3, min_periods=1).std().fillna(0.0).rename(f"std3__{col}")
+        features.append(std3_col)
+
+    # 3. 统计特征（捕捉整体分布特性）
+    # 只保留最重要的统计特征
+    for col in gas_vars:
+        # 相对变化率
+        pct_change = base[col].pct_change().fillna(0.0).rename(f"pct_change__{col}")
+        features.append(pct_change)
+        # 与移动平均的偏差
+        ma5_bias = (base[col] - base[col].rolling(window=5, min_periods=1).mean()).rename(f"ma5_bias__{col}")
+        features.append(ma5_bias)
+
+    # 4. 交叉变量特征（捕捉变量间关系）
+    # 只保留最相关的交互特征
+    selected_temp_gas_pairs = [
+        ('温度测点1', '1-CO'),
+        ('温度测点2', '1-CO'),
+        ('温度测点3', '1-CO'),
+        ('温度测点1', '1-C2H4'),
+        ('温度测点2', '1-C2H4'),
+        ('温度测点3', '1-C2H4'),
+    ]
+
+    for temp_col, gas_col in selected_temp_gas_pairs:
+        # 温度与气体浓度的乘积
+        product_col = (base[temp_col] * base[gas_col]).rename(f"product__{temp_col}x{gas_col}")
+        features.append(product_col)
+
+    # 合并所有特征
+    engineered = pd.concat(features, axis=1)
+
+    # 处理可能的无穷大值和缺失值
+    engineered = engineered.replace([np.inf, -np.inf], np.nan)
+    engineered = engineered.fillna(0.0)
+    engineered = engineered.clip(lower=-1e4, upper=1e4)  # 限制极端值
+
+    print(f"特征工程完成: {len(base.columns)} -> {len(engineered.columns)} 个特征")
     return engineered
 
 # 窗口构建函数

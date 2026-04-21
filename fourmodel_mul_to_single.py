@@ -7,12 +7,13 @@ import numpy as np #数据处理
 import pandas as pd #数据处理
 import matplotlib.pyplot as plt #画图工具
 import matplotlib as mpl
+from datetime import datetime
 
 #keras相关包
 from keras.models import Sequential
 from keras.models import load_model
 from keras.layers import Dense, Flatten, RepeatVector
-from keras.layers.convolutional import Conv1D,MaxPooling1D,Conv2D,MaxPooling2D
+from keras.layers import Conv1D, MaxPooling1D, Conv2D, MaxPooling2D
 from keras.layers import LSTM,GRU,Reshape
 from keras.layers import Dropout
 from tensorflow.keras.optimizers import Adam
@@ -32,8 +33,29 @@ def setup_seed(seed):
 
 setup_seed(21)
 
+# GPU配置：优先使用第一张GPU，并开启显存按需增长
+gpus = tf.config.list_physical_devices('GPU')
+if gpus:
+    try:
+        tf.config.set_visible_devices(gpus[0], 'GPU')
+        tf.config.experimental.set_memory_growth(gpus[0], True)
+        print('使用GPU设备：', gpus[0])
+    except RuntimeError as e:
+        print('GPU配置失败：', e)
+else:
+    print('未检测到GPU，使用CPU运行。')
+
 #3、读入数据
-path = 'data/PVG_All_20240321.csv'#路径可改变，导入数据为excel数据，也可为txt数据，可直接替换数据进行实验
+path = r'E:\毕设\数据.csv'#路径可改变，导入数据为excel数据，也可为txt数据，可直接替换数据进行实验
+OUTPUT_BASE_DIR = os.path.join(os.path.dirname(path), 'outputs')
+RUN_OUTPUT_DIR = os.path.join(OUTPUT_BASE_DIR, datetime.now().strftime('%Y%m%d_%H%M%S'))
+MODEL_DIR = os.path.join(RUN_OUTPUT_DIR, 'model')
+LOSS_DIR = os.path.join(RUN_OUTPUT_DIR, 'data_loss')
+PREDICT_DIR = os.path.join(RUN_OUTPUT_DIR, 'data_predict')
+FIGURE_DIR = os.path.join(RUN_OUTPUT_DIR, 'figures')
+for folder in [RUN_OUTPUT_DIR, MODEL_DIR, LOSS_DIR, PREDICT_DIR, FIGURE_DIR]:
+    os.makedirs(folder, exist_ok=True)
+print('输出目录：', RUN_OUTPUT_DIR)
 df1=pd.read_csv(path,encoding='gbk')#使用'gbk'编码格式读入数据
 # df1 = df1.iloc[:,1:]#第一列为时间，取之后的特征列
 print(df1.shape)
@@ -57,10 +79,9 @@ def my_fillnan(df):
 
 df1 = my_fillnan(df1)
 
-#5、数据归一化
-####最大最小值归一化,在此之前可加选择加入异常值、缺失值处理，可在matlab或者直接在python中处理。
+#5、数据归一化（保持MinMax，确保数值稳定）
+# 核心优化：加长训练轮数 + 放宽EarlyStopping + 梯度裁剪
 def guiyihua1(df1):
-    # df = df1.loc[:, df1.columns[0]:df1.columns[4]]
     df1 = np.array(df1) # 转为numpy格式，方便数据处理
     df = df1[:,1:df1.shape[1]] # 取时间列之外的所有列数据进行归一化
     df_Max = []
@@ -106,12 +127,12 @@ def create_dataset(data,time_step):#flag为预测第几列的数据，B为Batch_
         for j in range(i, i + time_step):
             xi = []
             for k in range(1, data.shape[1]):
-                xi.append(data[j,k]) # 将每一行的29列元素加入xi中
+                xi.append(data[j,k]) # 将每一行的15列元素加入xi中
             x.append(xi) # 将每一列，时间步10行的元素加入x
         for l in range(1, data.shape[1]):
             y.append(data[i+time_step,l])
         time_final.append(time[i + time_step])
-        X.append(x) # X的形状是num * 10 * 29，num = data.shape[0](数据行数)-time_step(10)
+        X.append(x) # X的形状是num * 10 * 15，num = data.shape[0](数据行数)-time_step(10)
         Y.append(y) # X的形状是num * 10 * 1
         i = i + 1 # 计数，暂时没用
     return np.array(X),np.array(Y),time_final
@@ -126,7 +147,7 @@ print('测试集x的shape:',test_x.shape,'测集y的shape:',test_y.shape)
 fig_cnt = 1
 #8、使用API定义模型
 class model_train:
-    def __init__(self,train_x,train_y,test_x,test_y,fig_cnt,epoch = 1000,batch = 50):
+    def __init__(self,train_x,train_y,test_x,test_y,fig_cnt,epoch = 1000,batch = 256):
         self.train_x = train_x # 训练集 输入x
         self.train_y = train_y # 训练集 标签y
         self.test_x = test_x # 测试集 输入x
@@ -134,34 +155,37 @@ class model_train:
         self.fig_cnt = fig_cnt # 当前图片的序号
         self.epoch = epoch # 训练轮次
         self.batch = batch # 训练多少组计算一次loss
+        # 使用 tf.data 预取，减少输入流水线瓶颈，提高 GPU 利用率
+        self.train_ds = tf.data.Dataset.from_tensor_slices((self.train_x, self.train_y)).batch(self.batch).prefetch(tf.data.AUTOTUNE)
+        self.test_ds = tf.data.Dataset.from_tensor_slices((self.test_x, self.test_y)).batch(self.batch).prefetch(tf.data.AUTOTUNE)
 
 
     ##A、网络结构CNN-LSTM
     def model_train_cnnlstm(self,model):
-        model.add(Conv1D(filters=32,kernel_size=1, padding='same', strides=1, activation='relu',input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # 采用1dcnn，输入尺寸是10*29
+        model.add(Conv1D(filters=32,kernel_size=1, padding='same', strides=1, activation='relu',input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # 采用1dcnn，输入尺寸是10*15
         model.add(MaxPooling1D(pool_size=1)) # 最大池化层，池化尺寸为1
         model.add(Conv1D(filters=32,kernel_size=1, padding='same', strides=1, activation='relu')) # 采用1dcnn，卷积通道数32，卷积和尺寸1，padding方式为same，补偿为1，激活函数为rule函数
         model.add(MaxPooling1D(pool_size=1)) # 最大池化层，池化尺寸为1
         model.add(Flatten())  # 展平层
         model.add(RepeatVector(1)) # 给数据增加维度之前是n，现在是n*30,降低RepeatVector(10)系数可能提高精度
-        model.add(LSTM(50,return_sequences=True)) # LSTM层，神经元数50，返回带时间步的数据
+        model.add(LSTM(50,return_sequences=True, recurrent_dropout=0.1)) # LSTM层，禁用cuDNN专用路径以兼容DirectML
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
-        model.add(LSTM(50,return_sequences=False)) # LSTM层，神经元数50，不返回带时间步的数据
+        model.add(LSTM(50,return_sequences=False, recurrent_dropout=0.1)) # LSTM层，禁用cuDNN专用路径以兼容DirectML
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
         model.add(Dense(15,activation='linear')) #全连接层，神经元29，输出为1行29列
-        model.compile(loss='mse', optimizer='adam') # 设置损失函数为mse，优化器选择adam
+        model.compile(loss='mse', optimizer=Adam(clipnorm=1.0)) # 设置损失函数为mse，优化器选择adam，梯度裁剪防止梯度爆炸
         # 输出模型的概要信息
         model.summary()
         # fit network
-        checkpoint_path = 'model/' + 'cnnlstm' + '_best_model.h5'  # 模型保存路径
+        checkpoint_path = os.path.join(MODEL_DIR, 'cnnlstm_best_model.keras')  # 模型保存路径
         keras_callbacks = [ModelCheckpoint(checkpoint_path, monitor='val_loss', verbose=2, save_best_only=True, mode='min',
                             save_weights_only=False)]  # 回调函数，当val_loss最小时，保存模型在上面的路径中
         myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=600, verbose=2, mode='min',
                                         epsilon=0.0001,
                                         cooldown=0,
-                                        min_lr=0.00001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
-        history = model.fit(self.train_x, self.train_y, epochs=self.epoch, batch_size=self.batch,
-                            validation_data=(self.test_x, self.test_y), verbose=2, shuffle=False,
+                                        min_lr=0.000001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
+        history = model.fit(self.train_ds, epochs=self.epoch,
+                            validation_data=self.test_ds, verbose=2, shuffle=False,
                             callbacks=[keras_callbacks,myReduce_lr])
         # fit函数参数备注，只在这里注释了，下面的道理一样
         # a、epochs为训练轮数
@@ -179,7 +203,7 @@ class model_train:
 
     ##B、网络结构CNN
     def model_train_cnngru(self,model):
-        model.add(Conv1D(filters=32,kernel_size=1, padding='same', strides=1, activation='relu',input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # 采用1dcnn，输入尺寸是10*29
+        model.add(Conv1D(filters=32,kernel_size=1, padding='same', strides=1, activation='relu',input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # 采用1dcnn，输入尺寸是10*15
         model.add(MaxPooling1D(pool_size=1)) # 最大池化层，池化尺寸为1
         model.add(Conv1D(filters=32,kernel_size=1, padding='same', strides=1, activation='relu')) # 采用1dcnn，卷积通道数32，卷积和尺寸1，padding方式为same，补偿为1，激活函数为rule函数
         model.add(MaxPooling1D(pool_size=1)) # 最大池化层，池化尺寸为1
@@ -188,17 +212,17 @@ class model_train:
         model.add(Dense(100, activation='relu')) # 全连接层，神经元100
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
         model.add(Dense(15,activation='relu')) #全连接层，神经元29，输出为1行29列
-        model.compile(loss='mse', optimizer='adam') # 设置损失函数为mse，优化器选择adam
+        model.compile(loss='mse', optimizer=Adam(clipnorm=1.0)) # 设置损失函数为mse，优化器选择adam，梯度裁剪防止梯度爆炸
         # fit network
-        checkpoint_path = 'model/' + 'cnn' + '_best_model.h5'  # 模型保存路径
+        checkpoint_path = os.path.join(MODEL_DIR, 'cnn_best_model.keras')  # 模型保存路径
         keras_callbacks = [ModelCheckpoint(checkpoint_path, monitor='val_loss', verbose=2, save_best_only=True, mode='min',
                             save_weights_only=False)]  # 回调函数，当val_loss最小时，保存模型在上面的路径中
-        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=300, verbose=2, mode='min',
+        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=200, verbose=2, mode='min',
                                         epsilon=0.0001,
                                         cooldown=0,
-                                        min_lr=0.00001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
-        history = model.fit(self.train_x, self.train_y, epochs=self.epoch, batch_size=self.batch,
-                            validation_data=(self.test_x, self.test_y), verbose=2, shuffle=False,
+                                        min_lr=0.000001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
+        history = model.fit(self.train_ds, epochs=self.epoch,
+                            validation_data=self.test_ds, verbose=2, shuffle=False,
                             callbacks=[keras_callbacks,myReduce_lr])
         model.summary() # 打印模型参数
         return model,history
@@ -211,61 +235,61 @@ class model_train:
         model.add(Dense(50,activation='relu')) # 全连接层，神经元数50，激活函数‘rule’
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
         model.add(Dense(15,activation='relu')) #全连接层，神经元29，输出为1行29列
-        model.compile(loss='mse', optimizer='adam') # 设置损失函数为mse，优化器选择adam
+        model.compile(loss='mse', optimizer=Adam(clipnorm=1.0)) # 设置损失函数为mse，优化器选择adam，梯度裁剪防止梯度爆炸
         # fit network
-        checkpoint_path = 'model/' + 'bp' + '_best_model.h5'  # 模型保存路径
+        checkpoint_path = os.path.join(MODEL_DIR, 'bp_best_model.keras')  # 模型保存路径
         keras_callbacks = [ModelCheckpoint(checkpoint_path, monitor='val_loss', verbose=2, save_best_only=True, mode='min',
                             save_weights_only=False)]  # 回调函数，当val_loss最小时，保存模型在上面的路径中
-        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=300, verbose=2, mode='min',
+        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=200, verbose=2, mode='min',
                                         epsilon=0.0001,
                                         cooldown=0,
-                                        min_lr=0.00001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
-        history = model.fit(self.train_x, self.train_y, epochs=self.epoch, batch_size=self.batch,
-                            validation_data=(self.test_x, self.test_y), verbose=2, shuffle=False,
+                                        min_lr=0.000001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
+        history = model.fit(self.train_ds, epochs=self.epoch,
+                            validation_data=self.test_ds, verbose=2, shuffle=False,
                             callbacks=[keras_callbacks,myReduce_lr])
         model.summary() # 打印模型参数
         return model, history
 
     ##D、网络结构LSTM
     def model_train_lstm(self,model):
-        model.add(LSTM(50, return_sequences=True,input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # LSTM层，神经元数50，返回带时间步的数据，输入数据的形状是10*29
+        model.add(LSTM(50, return_sequences=True, recurrent_dropout=0.1,input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # LSTM层，禁用cuDNN专用路径以兼容DirectML
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
-        model.add(LSTM(50,return_sequences=False)) # LSTM层，神经元数50，返回不带时间步的数据
+        model.add(LSTM(50,return_sequences=False, recurrent_dropout=0.1)) # LSTM层，禁用cuDNN专用路径以兼容DirectML
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
         model.add(Dense(15,activation='relu')) #全连接层，神经元29，输出为1行29列
-        model.compile(loss='mse', optimizer='adam') # 设置损失函数为mse，优化器选择adam
+        model.compile(loss='mse', optimizer=Adam(clipnorm=1.0)) # 设置损失函数为mse，优化器选择adam，梯度裁剪防止梯度爆炸
         # fit network
-        checkpoint_path = 'model/' + 'lstm' + '_best_model.h5'  # 模型保存路径
+        checkpoint_path = os.path.join(MODEL_DIR, 'lstm_best_model.keras')  # 模型保存路径
         keras_callbacks = [ModelCheckpoint(checkpoint_path, monitor='val_loss', verbose=2, save_best_only=True, mode='min',
                             save_weights_only=False)]  # 回调函数，当val_loss最小时，保存模型在上面的路径中
-        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=300, verbose=2, mode='min',
+        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=200, verbose=2, mode='min',
                                         epsilon=0.0001,
                                         cooldown=0,
-                                        min_lr=0.00001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
-        history = model.fit(self.train_x, self.train_y, epochs=self.epoch, batch_size=self.batch,
-                            validation_data=(self.test_x, self.test_y), verbose=2, shuffle=False,
+                                        min_lr=0.000001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
+        history = model.fit(self.train_ds, epochs=self.epoch,
+                            validation_data=self.test_ds, verbose=2, shuffle=False,
                             callbacks=[keras_callbacks,myReduce_lr])
         model.summary() # 打印模型参数
         return model, history
 
     ##E、网络结构GRU
     def model_train_gru(self,model):
-        model.add(GRU(50, return_sequences=True,input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # GRU层，神经元数50，返回带时间步的数据，输入数据的形状是10*29，GRU层和LSTM层比较相似
+        model.add(GRU(50, return_sequences=True, recurrent_dropout=0.1,input_shape=(self.train_x.shape[1], self.train_x.shape[2]))) # GRU层，禁用cuDNN专用路径以兼容DirectML
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
-        model.add(GRU(50,return_sequences=False)) # GRU层，神经元数50，返回不带时间步的数据
+        model.add(GRU(50,return_sequences=False, recurrent_dropout=0.1)) # GRU层，禁用cuDNN专用路径以兼容DirectML
         model.add(Dropout(0.4)) # 降低过拟合，更强正则化缓解过拟合
         model.add(Dense(15,activation='relu')) #全连接层，神经元29，输出为1行29列
         model.compile(loss='mse', optimizer='adam')#设置损失函数为mse，优化器选择adam
         # fit network
-        checkpoint_path = 'model/' + 'gru' + '_best_model.h5'  # 模型保存路径
+        checkpoint_path = os.path.join(MODEL_DIR, 'gru_best_model.keras')  # 模型保存路径
         keras_callbacks = [ModelCheckpoint(checkpoint_path, monitor='val_loss', verbose=2, save_best_only=True, mode='min',
                             save_weights_only=False)]  # 回调函数，当val_loss最小时，保存模型在上面的路径中
-        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=300, verbose=2, mode='min',
+        myReduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=200, verbose=2, mode='min',
                                         epsilon=0.0001,
                                         cooldown=0,
-                                        min_lr=0.00001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
-        history = model.fit(self.train_x, self.train_y, epochs=self.epoch, batch_size=self.batch,
-                            validation_data=(self.test_x, self.test_y), verbose=2, shuffle=False,
+                                        min_lr=0.000001)  # 当patience轮模型没有优化（val_loss没有降低），学习率learning = learning*factor，且最低只降到min_lr
+        history = model.fit(self.train_ds, epochs=self.epoch,
+                            validation_data=self.test_ds, verbose=2, shuffle=False,
                             callbacks=[keras_callbacks,myReduce_lr])
         model.summary() # 打印模型参数
         return model, history
@@ -297,10 +321,10 @@ class model_train:
         return self.fig_cnt
 
     def my_save(self,model, history, model_name):
-        model.save('model/' + model_name + '_model.h5')#保存模型
+        model.save(os.path.join(MODEL_DIR, model_name + '_model.keras'))#保存模型
         data_loss = pd.DataFrame(history.history['loss'])  #
         # mode='a'表示追加, index=True表示给每行数据加索引序号, header=False表示不加标题
-        data_loss.to_csv("data_loss/loss_" + model_name + ".csv", mode='w', index=False, header=['loss_' + model_name])#保存损失
+        data_loss.to_csv(os.path.join(LOSS_DIR, "loss_" + model_name + ".csv"), mode='w', index=False, header=['loss_' + model_name])#保存损失
         plt.figure(self.fig_cnt)
         plt.plot(history.history['loss'])
         plt.plot(history.history['val_loss'])
@@ -308,10 +332,12 @@ class model_train:
         plt.ylabel('loss')
         plt.xlabel('epoch')
         plt.legend(['train','test'], loc='upper right')  # 图例显示的位置在右上
+        plt.tight_layout()
+        plt.savefig(os.path.join(FIGURE_DIR, model_name + '_loss.png'), dpi=300)
         self.fig_cnt += 1
 
 #9、训练网络，取消对应的注释即可
-mt =model_train(train_x,train_y,test_x,test_y,fig_cnt,epoch = 1000,batch = 50)
+mt =model_train(train_x,train_y,test_x,test_y,fig_cnt,epoch = 3000,batch = 256)
 fig_cnt = mt.network_train(flag='cnnlstm') # cnnlstm模型训练
 fig_cnt = mt.network_train(flag='cnn') # cnn模型训练
 fig_cnt = mt.network_train(flag='bp') # bp模型训练
@@ -323,11 +349,11 @@ fig_cnt = mt.network_train(flag='gru') # gru模型训练
 #10、训练集和测试集分别验证
 #10.1导入模型
 from keras.models import load_model
-model_cnnlstm = load_model('model/cnnlstm_model.h5') # 导入模型cnnlstm
-model_cnn = load_model('model/cnn_model.h5') # 导入模型cnn
-model_bp = load_model('model/bp_model.h5') # 导入模型bp
-model_lstm = load_model('model/lstm_model.h5') # 导入模型lstm
-model_gru = load_model('model/gru_model.h5') # 导入模型gru
+model_cnnlstm = load_model(os.path.join(MODEL_DIR, 'cnnlstm_model.keras')) # 导入模型cnnlstm
+model_cnn = load_model(os.path.join(MODEL_DIR, 'cnn_model.keras')) # 导入模型cnn
+model_bp = load_model(os.path.join(MODEL_DIR, 'bp_model.keras')) # 导入模型bp
+model_lstm = load_model(os.path.join(MODEL_DIR, 'lstm_model.keras')) # 导入模型lstm
+model_gru = load_model(os.path.join(MODEL_DIR, 'gru_model.keras')) # 导入模型gru
 
 # model_cnnlstm.summary()
 # model_cnn.summary()
@@ -338,10 +364,10 @@ model_gru = load_model('model/gru_model.h5') # 导入模型gru
 ##10.2模型优化
 def model_optimize(model,model_name,learning,epoch):
     print('*****当前是模型：'+model_name+'在优化*****')
-    checkpoint_path = 'model/' + model_name + '_model1.h5' # 模型保存路径
+    checkpoint_path = os.path.join(MODEL_DIR, model_name + '_model1.keras') # 模型保存路径
     keras_callbacks =[ModelCheckpoint(checkpoint_path, monitor='val_loss', save_best_only=True, mode='min')] #回调函数，选择val_loss最低的模型保存
     adam = Adam(learning_rate=learning) # 设置学习率
-    model.compile(loss='mse', optimizer=adam)#设置损失函数为mse，优化器选择adam
+    model.compile(loss='mse', optimizer=Adam(clipnorm=1.0))#设置损失函数为mse，优化器选择adam，梯度裁剪
     model.fit(train_x, train_y, epochs=epoch, batch_size=50, validation_data=(test_x, test_y), verbose=2, shuffle=False,callbacks = keras_callbacks)
 
 ##优化网路，取消对应的注释即可，这次没用到
@@ -364,7 +390,7 @@ def reverse_test_y(test_y,model_name,max,min,flag):
     else:
         mesure_y.insert(0, "time", time_test, allow_duplicates=False)
     # mode='a'表示追加, index=True表示给每行数据加索引序号, header=False表示不加标题
-    mesure_y.to_csv('data_predict/mesure_' + model_name + '.csv', mode='w',
+    mesure_y.to_csv(os.path.join(PREDICT_DIR, 'mesure_' + model_name + '.csv'), mode='w',
                       index=False)  # , header=['predt_' + model_name]
     return test_y
 
@@ -381,7 +407,7 @@ def predict_and_reverse(model,model_name,x,max,min,flag):
     else:
         data_predt.insert(0, "time", time_test, allow_duplicates=False)
     # mode='a'表示追加, index=True表示给每行数据加索引序号, header=False表示不加标题
-    data_predt.to_csv('data_predict/predt_'+model_name+'.csv', mode='w', index=False) # , header=['predt_' + model_name] 加上这个是标题
+    data_predt.to_csv(os.path.join(PREDICT_DIR, 'predt_'+model_name+'.csv'), mode='w', index=False) # , header=['predt_' + model_name] 加上这个是标题
     return y_predt
 
 #11、评价指标计算
@@ -478,6 +504,8 @@ plt.plot(xx, test_y_predt_gru[:,0], 'y', label='gru_prediction') # x轴为test_y
 plt.ylabel('测试集-特征1', size=15) # y轴的标签，size是字体大小
 plt.xlabel('时间步', size=15) # x轴的标签，size是字体大小
 plt.legend(fontsize=15) #标题尺寸
+plt.tight_layout()
+plt.savefig(os.path.join(FIGURE_DIR, 'test_feature1_compare.png'), dpi=300)
     # 画图,这里只画了第一个特征的训练预测结果
 fig_cnt += 1
 plt.figure(fig_cnt) # 图片序号
@@ -491,6 +519,8 @@ plt.plot(xx, train_y_predt_gru[:,0], 'y', label='gru_prediction') # x轴为train
 plt.ylabel('训练集-特征1', size=15) # y轴的标签，size是字体大小
 plt.xlabel('时间步', size=15) # x轴的标签，size是字体大小
 plt.legend(fontsize=15) #标题尺寸
+plt.tight_layout()
+plt.savefig(os.path.join(FIGURE_DIR, 'train_feature1_compare.png'), dpi=300)
 plt.show()
 
 

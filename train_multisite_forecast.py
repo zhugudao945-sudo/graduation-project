@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,7 @@ except ImportError:
     XGBOOST_AVAILABLE = False
     XGBRegressor = None
 
-from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import ExtraTreesRegressor, GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.multioutput import MultiOutputRegressor
@@ -97,6 +98,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hidden-size", type=int, default=128, help="Hidden size for LSTM/GRU.")
     parser.add_argument("--num-layers", type=int, default=2, help="Number of recurrent layers for LSTM/GRU.")
     parser.add_argument("--dropout", type=float, default=0.2, help="Dropout for LSTM/GRU.")
+    parser.add_argument(
+        "--n-jobs",
+        type=int,
+        default=-1,
+        help="Parallel jobs for sklearn-based algorithms. Use 1 to disable multiprocessing.",
+    )
+    parser.add_argument(
+        "--joblib-temp-dir",
+        default=None,
+        help="Optional writable temp directory for joblib multiprocessing files.",
+    )
     parser.add_argument("--seed", type=int, default=42, help="Random seed.")
     parser.add_argument(
         "--output-dir",
@@ -113,6 +125,16 @@ def set_seed(seed: int) -> None:
         torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
+
+
+def enable_cuda_optimizations() -> None:
+    """启用PyTorch CUDA优化以提高GPU利用率和训练速度"""
+    if TORCH_AVAILABLE and torch.cuda.is_available():
+        # 允许TF32精度计算（Ampere+架构GPU有显著加速）
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        # 启用cudnn自动调优，为当前硬件选择最优卷积算法
+        torch.backends.cudnn.benchmark = True
 
 
 def parse_csv_columns(value: str | None) -> List[str] | None:
@@ -308,6 +330,7 @@ def compute_metrics(
     target_cols: Sequence[str],
 ) -> Tuple[Dict[str, float], pd.DataFrame]:
     overall = {
+        "mse": float(mean_squared_error(y_true.reshape(-1), y_pred.reshape(-1))),
         "mae": float(mean_absolute_error(y_true.reshape(-1), y_pred.reshape(-1))),
         "rmse": float(math.sqrt(mean_squared_error(y_true.reshape(-1), y_pred.reshape(-1)))),
         "r2": float(r2_score(y_true, y_pred, multioutput="uniform_average")),
@@ -321,6 +344,7 @@ def compute_metrics(
         rows.append(
             {
                 "target": col,
+                "mse": float(mean_squared_error(true_col, pred_col)),
                 "mae": float(mean_absolute_error(true_col, pred_col)),
                 "rmse": float(math.sqrt(mean_squared_error(true_col, pred_col))),
                 "r2": float(r2_score(true_col, pred_col)),
@@ -328,6 +352,27 @@ def compute_metrics(
             }
         )
     return overall, pd.DataFrame(rows)
+
+
+def classify_target_group(target_name: str) -> str:
+    upper_name = str(target_name).upper()
+    gas_tokens = ("CO", "C2H4", "CH4", "CO2", "H2", "O2")
+    if any(token in upper_name for token in gas_tokens):
+        return "gas"
+    return "temp"
+
+
+def compute_group_metrics(per_target: pd.DataFrame) -> pd.DataFrame:
+    grouped = per_target.copy()
+    grouped["group"] = grouped["target"].map(classify_target_group)
+    summary = (
+        grouped.groupby("group", as_index=False)[["mse", "mae", "rmse", "r2", "mape"]]
+        .mean()
+        .sort_values("group")
+        .reset_index(drop=True)
+    )
+    counts = grouped.groupby("group").size().rename("target_count").reset_index()
+    return summary.merge(counts, on="group", how="left")
 
 
 def make_prediction_frame(meta_test: pd.DataFrame, target_cols: Sequence[str], y_true: np.ndarray, y_pred: np.ndarray) -> pd.DataFrame:
@@ -339,21 +384,37 @@ def make_prediction_frame(meta_test: pd.DataFrame, target_cols: Sequence[str], y
     return frame
 
 
-def build_sklearn_model(name: str, seed: int):
+def resolve_n_jobs(n_jobs: int) -> int:
+    if n_jobs == 0:
+        return 1
+    return n_jobs
+
+
+def is_access_denied_error(exc: Exception) -> bool:
+    if isinstance(exc, PermissionError):
+        return True
+    if isinstance(exc, OSError) and getattr(exc, "winerror", None) == 5:
+        return True
+    text = str(exc).lower()
+    return "winerror 5" in text or "access is denied" in text or "拒绝访问" in text
+
+
+def build_sklearn_model(name: str, seed: int, n_jobs: int):
+    worker_jobs = resolve_n_jobs(n_jobs)
     if name == "linear":
         return LinearRegression()
     if name == "rf":
-        return RandomForestRegressor(n_estimators=500, random_state=seed, n_jobs=-1)
+        return RandomForestRegressor(n_estimators=500, random_state=seed, n_jobs=worker_jobs)
     if name == "extra_trees":
-        return ExtraTreesRegressor(n_estimators=500, random_state=seed, n_jobs=-1)
+        return ExtraTreesRegressor(n_estimators=500, random_state=seed, n_jobs=worker_jobs)
     if name == "gbrt":
-        base = HistGradientBoostingRegressor(
+        base = GradientBoostingRegressor(
             learning_rate=0.05,
             max_depth=6,
-            max_iter=300,
+            n_estimators=300,
             random_state=seed,
         )
-        return MultiOutputRegressor(base, n_jobs=-1)
+        return MultiOutputRegressor(base, n_jobs=worker_jobs)
     if name == "mlp":
         return MLPRegressor(
             hidden_layer_sizes=(256, 128),
@@ -377,7 +438,7 @@ def build_sklearn_model(name: str, seed: int):
             random_state=seed,
             n_jobs=1,
         )
-        return MultiOutputRegressor(base, n_jobs=-1)
+        return MultiOutputRegressor(base, n_jobs=worker_jobs)
     raise ValueError(f"Unknown algorithm: {name}")
 
 
@@ -388,12 +449,23 @@ def train_sklearn_algorithm(
     x_test_seq_scaled: np.ndarray,
     y_scaler: StandardScaler,
     seed: int,
+    n_jobs: int,
 ) -> np.ndarray:
-    model = build_sklearn_model(name, seed)
     x_train_flat = x_train_seq_scaled.reshape(x_train_seq_scaled.shape[0], -1)
     x_test_flat = x_test_seq_scaled.reshape(x_test_seq_scaled.shape[0], -1)
-    model.fit(x_train_flat, y_train_scaled)
-    pred_scaled = model.predict(x_test_flat)
+    resolved_jobs = resolve_n_jobs(n_jobs)
+    model = build_sklearn_model(name, seed, resolved_jobs)
+    try:
+        model.fit(x_train_flat, y_train_scaled)
+        pred_scaled = model.predict(x_test_flat)
+    except Exception as exc:
+        if resolved_jobs != 1 and is_access_denied_error(exc):
+            print(f"[{name}] Parallel training failed ({exc}); retrying with n_jobs=1.")
+            model = build_sklearn_model(name, seed, 1)
+            model.fit(x_train_flat, y_train_scaled)
+            pred_scaled = model.predict(x_test_flat)
+        else:
+            raise
     if pred_scaled.ndim == 1:
         pred_scaled = pred_scaled.reshape(-1, 1)
     return inverse_targets(pred_scaled, y_scaler)
@@ -475,15 +547,29 @@ def train_torch_algorithm(
     x_val = x_train_seq_scaled[-val_size:]
     y_val = y_train_scaled[-val_size:]
 
+    # 优化DataLoader以提高GPU利用率
+    # 使用num_workers进行并行数据加载，pin_memory加速数据传输到GPU
+    num_workers = 4 if (TORCH_AVAILABLE and torch.cuda.is_available()) else 0
+    pin_memory = (TORCH_AVAILABLE and torch.cuda.is_available())
+    prefetch_factor = 2 if num_workers > 0 else None
+
     train_loader = DataLoader(
         SequenceDataset(x_fit, y_fit),
         batch_size=args.batch_size,
         shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        prefetch_factor=prefetch_factor,
+        persistent_workers=True if num_workers > 0 else False,
     )
     val_loader = DataLoader(
         SequenceDataset(x_val, y_val),
         batch_size=args.batch_size,
         shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        prefetch_factor=prefetch_factor,
+        persistent_workers=True if num_workers > 0 else False,
     )
 
     model = RecurrentForecaster(
@@ -498,6 +584,9 @@ def train_torch_algorithm(
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
     criterion = nn.MSELoss()
 
+    # 混合精度训练加速
+    scaler = torch.amp.GradScaler('cuda') if (TORCH_AVAILABLE and torch.cuda.is_available()) else None
+
     best_state = None
     best_val_loss = float("inf")
     patience = 12
@@ -509,10 +598,19 @@ def train_torch_algorithm(
             batch_x = batch_x.to(device)
             batch_y = batch_y.to(device)
             optimizer.zero_grad()
-            pred = model(batch_x)
-            loss = criterion(pred, batch_y)
-            loss.backward()
-            optimizer.step()
+
+            if scaler is not None:
+                with torch.amp.autocast('cuda'):
+                    pred = model(batch_x)
+                    loss = criterion(pred, batch_y)
+                scaler.scale(loss).backward()
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                pred = model(batch_x)
+                loss = criterion(pred, batch_y)
+                loss.backward()
+                optimizer.step()
 
         model.eval()
         val_losses: List[float] = []
@@ -559,9 +657,15 @@ def requested_algorithms(value: str) -> List[str]:
 def main() -> int:
     args = parse_args()
     set_seed(args.seed)
+    enable_cuda_optimizations()
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.joblib_temp_dir:
+        joblib_temp = Path(args.joblib_temp_dir).expanduser()
+        joblib_temp.mkdir(parents=True, exist_ok=True)
+        os.environ["JOBLIB_TEMP_FOLDER"] = str(joblib_temp.resolve())
 
     data_path = Path(args.data)
     df = load_dataframe(data_path, args.time_col, args.sampling_stride)
@@ -592,6 +696,7 @@ def main() -> int:
 
     summary_rows: List[Dict[str, object]] = []
     per_target_frames: List[pd.DataFrame] = []
+    per_group_frames: List[pd.DataFrame] = []
     skipped: List[Dict[str, str]] = []
 
     for algorithm in requested_algorithms(args.algorithms):
@@ -613,16 +718,21 @@ def main() -> int:
                     x_test_seq_scaled=x_test_seq_scaled,
                     y_scaler=y_scaler,
                     seed=args.seed,
+                    n_jobs=args.n_jobs,
                 )
 
             overall, by_target = compute_metrics(splits["y_test"], predictions, target_cols)
+            by_group = compute_group_metrics(by_target)
             summary_rows.append(
                 {
                     "algorithm": algorithm,
+                    "mse": overall["mse"],
                     "mae": overall["mae"],
                     "rmse": overall["rmse"],
                     "r2": overall["r2"],
                     "mape": overall["mape"],
+                    "temp_mse": float(by_group.loc[by_group["group"] == "temp", "mse"].iloc[0]) if (by_group["group"] == "temp").any() else float("nan"),
+                    "gas_mse": float(by_group.loc[by_group["group"] == "gas", "mse"].iloc[0]) if (by_group["group"] == "gas").any() else float("nan"),
                     "train_samples": int(splits["x_train_seq"].shape[0]),
                     "test_samples": int(splits["x_test_seq"].shape[0]),
                     "input_steps": int(args.history_steps + 1),
@@ -631,6 +741,8 @@ def main() -> int:
             )
             by_target.insert(0, "algorithm", algorithm)
             per_target_frames.append(by_target)
+            by_group.insert(0, "algorithm", algorithm)
+            per_group_frames.append(by_group)
 
             prediction_frame = make_prediction_frame(splits["meta_test"], target_cols, splits["y_test"], predictions)
             prediction_frame.to_csv(output_dir / f"predictions_{algorithm}.csv", index=False, encoding="utf-8-sig")
@@ -649,6 +761,10 @@ def main() -> int:
         per_target = pd.concat(per_target_frames, ignore_index=True)
         per_target.to_csv(output_dir / "metrics_by_target.csv", index=False, encoding="utf-8-sig")
 
+    if per_group_frames:
+        per_group = pd.concat(per_group_frames, ignore_index=True)
+        per_group.to_csv(output_dir / "metrics_by_group.csv", index=False, encoding="utf-8-sig")
+
     metadata = {
         "data_file": str(data_path),
         "time_col": args.time_col,
@@ -660,6 +776,8 @@ def main() -> int:
         "sampling_stride": args.sampling_stride,
         "train_ratio": args.train_ratio,
         "algorithms_requested": requested_algorithms(args.algorithms),
+        "n_jobs": args.n_jobs,
+        "joblib_temp_dir": args.joblib_temp_dir,
         "skipped_algorithms": skipped,
         "n_rows_after_stride": int(len(df)),
         "n_windows": int(len(windowed.x_seq)),

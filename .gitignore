@@ -27,7 +27,8 @@ Thumbs.db
 
 # Output directories
 forecast_outputs*/
-*.csv
+predictions_*.csv
+all_models_metrics_summary*.csv
 *.png
 *.zip
 
@@ -45,3 +46,10 @@ instance/
 
 # Claude Code
 .claude/
+.codex/
+
+# Claude local venv
+.venv_local/
+
+# Temp directory
+.tmp/

@@ -23,7 +23,13 @@
       "name": "第四阶段：集成学习与验证",
       "status": "completed",
       "description": "集成学习与验证已完成，训练了三个模型并生成了预测结果"
+    },
+    {
+      "id": 13,
+      "name": "数据预处理优化 - 气体浓度预测",
+      "status": "in_progress",
+      "description": "实现RobustScaler和PowerTransformer，优化气体浓度数据预处理方法，添加对数变换 + 标准化的预处理方法"
     }
   ],
-  "last_updated": "2026-04-10 16:40:00"
+  "last_updated": "2026-04-16 17:25:21"
 }

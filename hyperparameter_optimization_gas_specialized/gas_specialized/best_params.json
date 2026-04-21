@@ -1,0 +1,14 @@
+{
+  "trial_number": 19,
+  "value": 0.3729530970255534,
+  "params": {
+    "batch_size": 128,
+    "epochs": 120,
+    "lr": 0.001502185456261588,
+    "weight_decay": 0.0003574141847369829,
+    "dropout": 0.33316161179068743,
+    "conv_channels": 128,
+    "hidden_size": 320
+  },
+  "datetime": "2026-04-16 11:45:43"
+}
