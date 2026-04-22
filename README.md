@@ -116,6 +116,32 @@ python app.py
 | R² | 决定系数 | 越大越好 (0-1) |
 | MAPE | 平均绝对百分比误差 | 越小越好 |
 
+## 当前进展（2026-04-21）
+
+### 已完成的实验
+
+#### 五种基础深度学习模型对比（TensorFlow/Keras）
+
+- LSTM、GRU、CNN、BP、CNN-LSTM 五种模型对比实验
+- 验证了 Dropout 正则化对不同容量模型的影响
+- 详见 [docs/five_model_comparison_results.md](docs/five_model_comparison_results.md)
+
+#### 深度学习优化模型训练（PyTorch）
+
+- LSTM/GRU 温度预测模型（data_predict_gas）
+- GasSpecialized 气体浓度预测模型（气体：CO, C2H4, 综合预测）
+- 输出路径：`outputs/20260421_131131/`
+- 训练了 gas_light、lstm_temp、gru_temp、cnnlstm_gas 等多组模型
+- 保存了多个 `.keras` 权重文件用于后续分析
+
+### 模型文件
+
+| 文件 | 说明 |
+|------|------|
+| `outputs/20260421_131131/model/` | 各模型最终权重 |
+| `outputs/20260421_131131/data_predict_gas*/` | 气体预测结果 |
+| `outputs/20260421_131131/figures/` | 对比图和损失曲线 |
+
 ## 优化方向
 
 本项目使用 **Claude Managed Agent** 持续优化，当前优化进度：

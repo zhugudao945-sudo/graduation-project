@@ -86,6 +86,41 @@
 
 ---
 
+## 2026-04-21: 气体浓度预测模型训练 + 温度预测模型优化
+
+### 改进内容
+
+- [x] LSTM 温度预测模型训练（loss_lstm_temp.csv）
+- [x] GRU 温度预测模型训练（loss_gru_temp.csv）
+- [x] GasSpecialized 气体浓度预测模型（loss_gas_light.csv）
+- [x] 多组气体预测实验（CO, C2H4 单变量和多变量预测）
+- [x] CNN-LSTM-GasSpecialized 混合模型训练
+- [x] 模型保存为 Keras 格式（gas_*_best.keras, gas_*_model.keras）
+
+### 代码变化
+
+文件 | 变化
+-----|-----
+`gas_optimize_v*.py` | 新增多版本气体预测优化脚本
+`train_2c2h4.py` | 新增 C2H4 气体专项训练
+`gas_eval.py` | 气体预测评估脚本
+`gas_final.py` | 气体预测主脚本
+
+### 输出文件
+
+路径 | 内容
+------|------
+`outputs/20260421_131131/data_loss/` | 训练损失曲线数据
+`outputs/20260421_131131/data_predict_gas*/` | 各组气体预测结果
+`outputs/20260421_131131/model/` | 各模型权重文件
+`outputs/20260421_131131/figures/` | 预测对比图和损失曲线图
+
+### 结论
+
+完成了气体浓度预测和温度预测的深度学习模型训练，为后续集成学习和模型对比提供了丰富的实验基础。
+
+---
+
 ## 当前已有优化
 
 ### 1. 数据预处理优化
